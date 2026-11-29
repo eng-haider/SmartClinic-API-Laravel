@@ -54,6 +54,13 @@ class ClinicSettingRepository extends BaseRepository
     public const SHOW_PATIENT_PHONE2_KEY = 'show_patient_phone2';
 
     /**
+     * When on, the add-patient dialog has a field for systemic conditions
+     * (patients.systemic_conditions). Off (and missing) hides it there; the edit
+     * dialog always has it. A display setting, so secretaries' forms follow it.
+     */
+    public const SHOW_PATIENT_SYSTEMIC_KEY = 'show_patient_systemic_conditions';
+
+    /**
      * What the patient form asks for: 'birth_date' (the age is worked out from it
      * and stays current) or 'age' (a plain number of years). Both columns always
      * exist - this only picks which one staff fill in.
@@ -456,7 +463,7 @@ class ClinicSettingRepository extends BaseRepository
         }
 
         // Display category
-        if (in_array($key, ['show_image_case', 'show_rx_id', 'teeth_v2', 'tooth_colors', self::BABY_TEETH_NOTATION_KEY, self::HIDE_DASHBOARD_NUMBERS_KEY, self::PATIENT_AGE_INPUT_KEY, self::ENABLE_DEPARTMENTS_KEY, self::ENABLE_ORTHODONTICS_KEY, self::WAITING_LIST_STYLE_KEY, self::CASE_DIALOG_ON_CATEGORY_KEY, self::SHOW_PATIENT_PHONE2_KEY, self::BALANCE_PER_PATIENT_KEY])) {
+        if (in_array($key, ['show_image_case', 'show_rx_id', 'teeth_v2', 'tooth_colors', self::BABY_TEETH_NOTATION_KEY, self::HIDE_DASHBOARD_NUMBERS_KEY, self::PATIENT_AGE_INPUT_KEY, self::ENABLE_DEPARTMENTS_KEY, self::ENABLE_ORTHODONTICS_KEY, self::WAITING_LIST_STYLE_KEY, self::CASE_DIALOG_ON_CATEGORY_KEY, self::SHOW_PATIENT_PHONE2_KEY, self::SHOW_PATIENT_SYSTEMIC_KEY, self::BALANCE_PER_PATIENT_KEY])) {
             return 'display';
         }
 
@@ -526,6 +533,7 @@ class ClinicSettingRepository extends BaseRepository
             'enable_orthodontics' => 32,
             'show_patient_phone2' => 33,
             'balance_per_patient' => 34,
+            'show_patient_systemic_conditions' => 35,
 
             // Social (26-28)
             'facebook_url' => 26,
