@@ -1,5 +1,6 @@
 <?php
 namespace App\Models;
+use App\Traits\RecordsActivity;
 use App\Events\CaseCreated;
 use App\Events\CaseCompleted;
 use App\Traits\HasEmbeddings;
@@ -11,7 +12,7 @@ use Illuminate\Support\Facades\DB;
 
 class CaseModel extends Model
 {
-    use HasFactory, SoftDeletes, HasEmbeddings;
+    use HasFactory, SoftDeletes, HasEmbeddings, RecordsActivity;
 
     /**
      * The table associated with the model.

@@ -92,6 +92,9 @@ class CaseResource extends JsonResource
                         'creator'        => $bill->relationLoaded('creator') && $bill->creator
                             ? ['id' => $bill->creator->id, 'name' => $bill->creator->name]
                             : null,
+                        // The payment date the clinic entered (editable); the
+                        // reports go by it, falling back to created_at.
+                        'bill_date'      => $bill->bill_date?->format('Y-m-d H:i:s'),
                         'created_at'     => $bill->created_at?->format('Y-m-d H:i:s'),
                         'updated_at'     => $bill->updated_at?->format('Y-m-d H:i:s'),
                     ];

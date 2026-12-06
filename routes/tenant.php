@@ -22,6 +22,7 @@ use App\Http\Controllers\WarehouseItemController;
 use App\Http\Controllers\CaseCategoryWarehouseController;
 use App\Http\Controllers\ClinicSettingController;
 use App\Http\Controllers\ClinicDataExportController;
+use App\Http\Controllers\ActivityLogController;
 use App\Http\Controllers\ReservationController;
 use App\Http\Controllers\MedicationController;
 use App\Http\Controllers\RecipeController;
@@ -270,6 +271,12 @@ Route::middleware([
 
     // Clinic data export (patients, cases, bills) for Settings → Export data
     Route::get('clinic-export', [ClinicDataExportController::class, 'index']);
+
+    // Activity log: who changed what (clinic owner only, checked in the controller)
+    Route::middleware('jwt')->prefix('activity-logs')->group(function () {
+        Route::get('/', [ActivityLogController::class, 'index']);
+        Route::get('/options', [ActivityLogController::class, 'options']);
+    });
 
     // Clinic settings routes
     Route::middleware('jwt')->prefix('clinic-settings')->group(function () {

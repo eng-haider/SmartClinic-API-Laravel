@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Traits\RecordsActivity;
 use App\Traits\HasEmbeddings;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -10,7 +11,7 @@ use Illuminate\Support\Facades\Auth;
 
 class Reservation extends Model
 {
-    use HasFactory, SoftDeletes, HasEmbeddings;
+    use HasFactory, SoftDeletes, HasEmbeddings, RecordsActivity;
 
     /**
      * The attributes that are mass assignable.

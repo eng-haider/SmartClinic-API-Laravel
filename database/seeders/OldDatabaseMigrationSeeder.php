@@ -20,18 +20,21 @@ use App\Models\Image;
 use App\Models\ClinicExpense;
 use App\Models\ClinicExpenseCategory;
 use Spatie\Permission\Models\Role;
+use Database\Seeders\Concerns\ConvertsOldToothParts;
 
 class OldDatabaseMigrationSeeder extends Seeder
 {
+    use ConvertsOldToothParts;
+
     /**
      * ============================================================
      * CONFIGURATION - Set the clinic ID you want to migrate
      * ============================================================
-     * 
+     *
      * Set the old clinic ID to migrate data for.
      * Each clinic becomes a tenant in the new system.
      */
-    private int $oldClinicId = 106; // <-- CHANGE THIS to the clinic ID you want to migrate
+    private int $oldClinicId = 139; // <-- CHANGE THIS to the clinic ID you want to migrate
 
     /**
      * The tenant ID to use (will be generated from clinic name)
@@ -55,15 +58,25 @@ class OldDatabaseMigrationSeeder extends Seeder
     private array $expenseCategoryIdMap = [];
 
     /**
-     * old case id => ['patient_id' => int, 'doctor_id' => ?int] (used by bills)
+     * old case id => ['patient_id' => int, 'doctor_id' => ?int, 'created_at' => ?string] (used by bills/images)
      */
     private array $caseOwnerMap = [];
+
+    /**
+     * old patient id => old created_at (used by images)
+     */
+    private array $patientCreatedAt = [];
 
     /**
      * Cached table list of the old DB, and the fallback user for orphan records.
      */
     private array $oldTables = [];
     private ?int $fallbackUserId = null;
+
+    /**
+     * The old-DB query selecting this clinic's patients (reused by verifyMigration()).
+     */
+    private ?\Illuminate\Database\Query\Builder $oldPatientQuery = null;
 
     /**
      * Run the database seeds.
@@ -155,7 +168,7 @@ class OldDatabaseMigrationSeeder extends Seeder
         // 5. Run tenant-scoped migration
         $this->command->info("📦 Running tenant migrations...");
 
-        $tenant->run(function () {
+        $verified = $tenant->run(function () {
             // Run all tenant migrations first
             \Illuminate\Support\Facades\Artisan::call('migrate', [
                 '--path' => 'database/migrations/tenant',
@@ -180,8 +193,16 @@ class OldDatabaseMigrationSeeder extends Seeder
             DB::table('role_has_permissions')->truncate();
             DB::table('roles')->truncate();
             DB::table('permissions')->truncate();
+            // A re-run gives every record a new id, so earlier log entries would point at the wrong ones
+            if (Schema::hasTable('activity_log')) {
+                DB::table('activity_log')->truncate();
+            }
             DB::statement('SET FOREIGN_KEY_CHECKS=1');
             $this->command->info("   ✓ All tables cleared");
+
+            // Copied history is not activity: don't fill the new activity log with
+            // thousands of "created" entries without a user
+            activity()->disableLogging();
 
             // Run tenant seeders for roles/permissions first
             $this->call(TenantDatabaseSeeder::class);
@@ -197,11 +218,20 @@ class OldDatabaseMigrationSeeder extends Seeder
             $this->migrateImages();
             $this->migrateExpenseCategories();
             $this->migrateExpenses();
+
+            $ok = $this->verifyMigration();
+            activity()->enableLogging();
+
+            return $ok;
         });
 
         $this->command->info('');
         $this->command->info('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-        $this->command->info('✅ MIGRATION COMPLETED SUCCESSFULLY!');
+        if ($verified) {
+            $this->command->info('✅ MIGRATION COMPLETED SUCCESSFULLY! (all checks match the old DB)');
+        } else {
+            $this->command->error('❌ MIGRATION FINISHED WITH MISMATCHES - see the ✗ rows in the verification table above');
+        }
         $this->command->info('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
         $this->command->info("   Tenant ID: {$this->tenantId}");
         $this->command->info("   Clinic: {$oldClinic->name}");
@@ -240,32 +270,66 @@ class OldDatabaseMigrationSeeder extends Seeder
     }
 
     /**
-     * Migrate case categories from old DB.
-     * Old: case_categories (id, name_ar, name_en)
-     * New: case_categories (id, name, order, item_cost)
+     * Migrate this clinic's case categories from old DB.
+     * Old: case_categories (id, name_ar, name_en, order, clinic_id, item_cost, is_without_tooth)
+     * New: case_categories (id, name, order, item_cost, without_detect_tooth)
+     *
+     * Old categories are per clinic (case_categories.clinic_id), so only this clinic's are
+     * copied. A case that uses another clinic's category pulls it in through mapCaseCategory().
      */
     private function migrateCaseCategories(): void
     {
         $this->command->info('📁 Migrating case categories...');
 
-        $oldCategories = DB::connection($this->oldDb)->table('case_categories')->get();
-        $order = 1;
+        $oldCategories = DB::connection($this->oldDb)
+            ->table('case_categories')
+            ->where('clinic_id', (string) $this->oldClinicId)
+            ->orderBy('id')
+            ->get();
 
         foreach ($oldCategories as $oldCategory) {
-            $newCategory = CaseCategory::create([
-                'name' => $oldCategory->name_ar ?? $oldCategory->name_en,
-                'order' => 0,
-                'item_cost' => 0,
-            ]);
-
-            // Preserve original timestamps
-            $newCategory->created_at = $oldCategory->created_at;
-            $newCategory->updated_at = $oldCategory->updated_at;
-            $newCategory->saveQuietly();
-
-            $this->caseCategoryIdMap[$oldCategory->id] = $newCategory->id;
-            $this->command->info("   ✓ Case Category: {$newCategory->name} (old:{$oldCategory->id} → new:{$newCategory->id})");
+            $this->createCaseCategory($oldCategory);
         }
+
+        $this->command->info("   ✓ Migrated {$oldCategories->count()} case categories");
+    }
+
+    /**
+     * New category id for an old one, copying the old category on first use.
+     */
+    private function mapCaseCategory($oldCategoryId): ?int
+    {
+        if (!$oldCategoryId) {
+            return null;
+        }
+
+        if (!isset($this->caseCategoryIdMap[$oldCategoryId])) {
+            $oldCategory = DB::connection($this->oldDb)->table('case_categories')->where('id', $oldCategoryId)->first();
+            if (!$oldCategory) {
+                return null;
+            }
+            $this->createCaseCategory($oldCategory);
+        }
+
+        return $this->caseCategoryIdMap[$oldCategoryId];
+    }
+
+    private function createCaseCategory(object $oldCategory): void
+    {
+        $newCategory = CaseCategory::create([
+            'name' => $oldCategory->name_ar ?? $oldCategory->name_en,
+            'order' => $oldCategory->order ?? 0,
+            'item_cost' => $oldCategory->item_cost ?? 0,
+            'without_detect_tooth' => (bool) ($oldCategory->is_without_tooth ?? false),
+        ]);
+
+        // Preserve original timestamps
+        $newCategory->created_at = $oldCategory->created_at;
+        $newCategory->updated_at = $oldCategory->updated_at;
+        $newCategory->saveQuietly();
+
+        $this->caseCategoryIdMap[$oldCategory->id] = $newCategory->id;
+        $this->command->info("   ✓ Case Category: {$newCategory->name} (old:{$oldCategory->id} → new:{$newCategory->id})");
     }
 
     /**
@@ -524,177 +588,58 @@ class OldDatabaseMigrationSeeder extends Seeder
     }
 
     /**
-     * Migrate patients from old DB.
-     * 
-     * Uses DoctorPatient table to find patients linked to doctors in this clinic.
-     * Filters by clinic using: DoctorPatient → doctors → clinics_id
+     * Migrate this clinic's patients from old DB.
+     *
+     * A patient belongs to the clinic through patients.clinics_id. The DoctorPatient pivot
+     * (older dumps) can also link a patient to one of the clinic's doctors, so both are taken.
+     * In newer dumps the pivot only covers a handful of patients, so it must never be the
+     * only source (clinic 139: 8 linked vs 1453 by clinics_id).
+     *
+     * patients.phone is not unique in the new schema, so phones are copied verbatim.
+     * patients.is_deleted is ignored: it is 1 on live patients too; deleted_at is the soft delete.
      */
     private function migratePatients(): void
     {
         $this->command->info('🏥 Migrating patients...');
 
-        // Older dumps have no DoctorPatient pivot; patients carry clinics_id/doctor_id directly.
-        if (!$this->oldTableExists('DoctorPatient')) {
-            $this->command->warn('   ⚠ Old DB has no `DoctorPatient` table, filtering patients by patients.clinics_id');
-            $this->migratePatientsByClinicColumn();
-            return;
-        }
+        $old = DB::connection($this->oldDb);
 
-        // Get all doctor IDs for this clinic
-        $clinicDoctorIds = DB::connection($this->oldDb)
-            ->table('doctors')
-            ->where('clinics_id', $this->oldClinicId)
-            ->pluck('id')
-            ->toArray();
+        // old patient id => old doctors.id, from the pivot (first link wins)
+        $pivotDoctorByPatient = [];
+        if ($this->oldTableExists('DoctorPatient')) {
+            $clinicDoctorIds = $old->table('doctors')->where('clinics_id', $this->oldClinicId)->pluck('id')->all();
 
-        if (empty($clinicDoctorIds)) {
-            $this->command->warn('   ⚠ No doctors found for this clinic, cannot find patients');
-            return;
-        }
-
-        $this->command->info("   Found " . count($clinicDoctorIds) . " doctors for clinic {$this->oldClinicId}");
-
-        // Some old DB versions have no DoctorPatient pivot — patients then carry clinics_id/doctor_id directly
-        $hasDoctorPatient = Schema::connection($this->oldDb)->hasTable('DoctorPatient');
-
-        if ($hasDoctorPatient) {
-            // Get patient IDs from DoctorPatient table (many-to-many relationship)
-            $clinicPatientIds = DB::connection($this->oldDb)
-                ->table('DoctorPatient')
-                ->whereIn('doctors_id', $clinicDoctorIds)
-                ->pluck('patients_id')
-                ->unique()
-                ->toArray();
-        } else {
-            $this->command->info('   DoctorPatient table not found, using patients.clinics_id');
-            $clinicPatientIds = DB::connection($this->oldDb)
-                ->table('patients')
-                ->where('clinics_id', $this->oldClinicId)
-                ->pluck('id')
-                ->toArray();
-        }
-
-        if (empty($clinicPatientIds)) {
-            $this->command->warn('   ⚠ No patients found for this clinic');
-            return;
-        }
-
-        $this->command->info("   Found " . count($clinicPatientIds) . " patients linked to clinic {$this->oldClinicId}");
-
-        // Get patients data from patients table (including deleted ones)
-        $oldPatients = DB::connection($this->oldDb)
-            ->table('patients')
-            ->whereIn('id', $clinicPatientIds)
-            ->get();
-
-        foreach ($oldPatients as $oldPatient) {
-            // Get primary doctor for this patient (DoctorPatient pivot, or patients.doctor_id → doctors.id)
-            if ($hasDoctorPatient) {
-                $oldDoctorId = DB::connection($this->oldDb)
-                    ->table('DoctorPatient')
-                    ->where('patients_id', $oldPatient->id)
-                    ->whereIn('doctors_id', $clinicDoctorIds) // Only doctors from this clinic
-                    ->value('doctors_id');
-            } else {
-                $oldDoctorId = in_array($oldPatient->doctor_id, $clinicDoctorIds) ? $oldPatient->doctor_id : null;
-            }
-
-            $newDoctorId = null;
-            $clinicId = null;
-
-            if ($oldDoctorId) {
-                $oldDoctorRecord = DB::connection($this->oldDb)
-                    ->table('doctors')
-                    ->where('id', $oldDoctorId)
-                    ->first();
-
-                if ($oldDoctorRecord) {
-                    if (isset($this->userIdMap[$oldDoctorRecord->user_id])) {
-                        $newDoctorId = $this->userIdMap[$oldDoctorRecord->user_id];
-                    }
-                    // Get clinic_id from doctor record
-                    $clinicId = $oldDoctorRecord->clinics_id;
+            if ($clinicDoctorIds) {
+                foreach ($old->table('DoctorPatient')->whereIn('doctors_id', $clinicDoctorIds)->orderBy('id')->get(['doctors_id', 'patients_id']) as $link) {
+                    $pivotDoctorByPatient[$link->patients_id] ??= $link->doctors_id;
                 }
             }
-
-            // Get the patient name
-            $patientName = $oldPatient->name;
-
-            // Handle duplicate phones: each old patient = separate new patient
-            $phone = $oldPatient->phone;
-            if ($phone) {
-                $existingPatient = Patient::where('phone', $phone)->first();
-                if ($existingPatient) {
-                    // Append old patient ID to make phone unique
-                    $phone = $phone . '_' . $oldPatient->id;
-                    $this->command->warn("   ⚠ Duplicate phone for {$patientName}, using: {$phone}");
-                }
-            }
-
-            try {
-                $newPatient = Patient::withoutEvents(function () use ($oldPatient, $newDoctorId, $patientName, $phone) {
-                    return Patient::create([
-                        'name' => $patientName,
-                        'age' => $oldPatient->age,
-                        'doctor_id' => $newDoctorId,
-                        'phone' => $phone,
-                        'systemic_conditions' => $oldPatient->systemic_conditions,
-                        'sex' => $oldPatient->sex,
-                        'address' => $oldPatient->address,
-                        'notes' => $oldPatient->notes,
-                        'birth_date' => $oldPatient->birth_date,
-                        'public_token' => Str::uuid()->toString(),
-                    ]);
-                });
-
-                // clinic_id is not fillable on Patient, so it is set after create
-                $newPatient->clinic_id = $clinicId;
-
-                // Preserve original timestamps and soft delete status
-                $newPatient->created_at = $oldPatient->created_at;
-                $newPatient->updated_at = $oldPatient->updated_at;
-                if ($oldPatient->deleted_at) {
-                    $newPatient->deleted_at = $oldPatient->deleted_at;
-                }
-                $newPatient->saveQuietly();
-
-                $this->patientIdMap[$oldPatient->id] = $newPatient->id;
-                $this->command->info("   ✓ Patient: {$patientName} (old:{$oldPatient->id} → new:{$newPatient->id})");
-            } catch (\Exception $e) {
-                $this->command->error("   ✗ Patient: {$patientName} - Error: " . $e->getMessage());
-            }
         }
-    }
 
-    /**
-     * Migrate patients using the patients.clinics_id / patients.doctor_id columns.
-     * Used when the old dump has no DoctorPatient pivot table.
-     */
-    private function migratePatientsByClinicColumn(): void
-    {
-        $query = DB::connection($this->oldDb)
-            ->table('patients')
-            ->where('clinics_id', $this->oldClinicId);
+        $query = $old->table('patients')->where(function ($q) use ($pivotDoctorByPatient) {
+            $q->where('clinics_id', $this->oldClinicId);
+            if ($pivotDoctorByPatient) {
+                $q->orWhereIn('id', array_keys($pivotDoctorByPatient));
+            }
+        });
+
+        $this->oldPatientQuery = clone $query;
 
         $total = (clone $query)->count();
         $this->command->info("   Found {$total} patients for clinic {$this->oldClinicId}");
 
-        if ($total === 0) {
-            return;
-        }
-
         $migrated = 0;
         $failed = 0;
 
-        $query->orderBy('id')->chunk(500, function ($oldPatients) use (&$migrated, &$failed, $total) {
+        $query->chunkById(500, function ($oldPatients) use ($pivotDoctorByPatient, &$migrated, &$failed, $total) {
             foreach ($oldPatients as $oldPatient) {
-                // patients.doctor_id may reference doctors.id or the old users.id
-                $newDoctorId = $this->doctorIdMap[$oldPatient->doctor_id]
-                    ?? $this->userIdMap[$oldPatient->doctor_id]
+                // patients.doctor_id references old doctors.id (older dumps: sometimes users.id)
+                $newDoctorId = $this->doctorIdMap[$oldPatient->doctor_id ?? 0]
+                    ?? $this->doctorIdMap[$pivotDoctorByPatient[$oldPatient->id] ?? 0]
+                    ?? $this->userIdMap[$oldPatient->doctor_id ?? 0]
                     ?? null;
 
                 try {
-                    // patients.phone is not unique in the new schema, so keep it verbatim
                     $newPatient = Patient::withoutEvents(function () use ($oldPatient, $newDoctorId) {
                         return Patient::create([
                             'name' => $oldPatient->name,
@@ -706,20 +651,25 @@ class OldDatabaseMigrationSeeder extends Seeder
                             'address' => $oldPatient->address,
                             'notes' => $oldPatient->notes,
                             'birth_date' => $oldPatient->birth_date,
+                            'rx_id' => $oldPatient->rx_id ?? null,
+                            'note' => $oldPatient->note ?? null,
+                            'identifier' => $oldPatient->identifier ?? null,
+                            'credit_balance' => $oldPatient->credit_balance ?? null,
+                            'credit_balance_add_at' => $oldPatient->credit_balance_add_at ?? null,
+                            'tooth_details' => !empty($oldPatient->tooth_parts) ? $this->convertToothParts($oldPatient->tooth_parts) : null,
                             'public_token' => Str::uuid()->toString(),
                         ]);
                     });
 
                     // clinic_id is not fillable on Patient, so it is set after create
-                    $newPatient->clinic_id = $oldPatient->clinics_id;
+                    $newPatient->clinic_id = $oldPatient->clinics_id ?? $this->oldClinicId;
                     $newPatient->created_at = $oldPatient->created_at;
                     $newPatient->updated_at = $oldPatient->updated_at;
-                    if ($oldPatient->deleted_at) {
-                        $newPatient->deleted_at = $oldPatient->deleted_at;
-                    }
+                    $newPatient->deleted_at = $oldPatient->deleted_at ?? null;
                     $newPatient->saveQuietly();
 
                     $this->patientIdMap[$oldPatient->id] = $newPatient->id;
+                    $this->patientCreatedAt[$oldPatient->id] = $oldPatient->created_at;
                     $migrated++;
                 } catch (\Exception $e) {
                     $failed++;
@@ -778,15 +728,11 @@ class OldDatabaseMigrationSeeder extends Seeder
                 continue;
             }
 
-            // Map case category
-            $newCaseCategoryId = $this->caseCategoryIdMap[$oldCase->case_categores_id] ?? null;
-            if (!$newCaseCategoryId) {
-                $this->command->warn("   ⚠ Case {$oldCase->id}: category not mapped, using first available");
-                $newCaseCategoryId = CaseCategory::first()?->id;
-                if (!$newCaseCategoryId) {
-                    $this->command->warn("   ⚠ Skipping case {$oldCase->id}: no category available");
-                    continue;
-                }
+            // Map case category (cases.case_categores_id is nullable, so a missing one stays empty
+            // instead of silently becoming some other category)
+            $newCaseCategoryId = $this->mapCaseCategory($oldCase->case_categores_id);
+            if (!$newCaseCategoryId && $oldCase->case_categores_id) {
+                $this->command->warn("   ⚠ Case {$oldCase->id}: category {$oldCase->case_categores_id} not found in old DB, left empty");
             }
 
             // Map status
@@ -845,7 +791,7 @@ class OldDatabaseMigrationSeeder extends Seeder
             $newCase->saveQuietly();
 
             $this->caseIdMap[$oldCase->id] = $newCase->id;
-            $this->caseOwnerMap[$oldCase->id] = ['patient_id' => $newPatientId, 'doctor_id' => $newDoctorId];
+            $this->caseOwnerMap[$oldCase->id] = ['patient_id' => $newPatientId, 'doctor_id' => $newDoctorId, 'created_at' => $oldCase->created_at];
             $migrated++;
         }
 
@@ -919,70 +865,74 @@ class OldDatabaseMigrationSeeder extends Seeder
     }
 
     /**
-     * Migrate bills from old DB.
-     * 
-     * Old: bills (billable_id, billable_type, price, PaymentDate)
-     * New: bills (patient_id, billable_id, billable_type, is_paid, price, doctor_id)
+     * Migrate the bills of the migrated cases.
+     *
+     * Old: bills (billable_id, billable_type, price, PaymentDate, is_paid, use_credit)
+     * New: bills (patient_id, billable_id, billable_type, is_paid, price, doctor_id, bill_date)
      */
     private function migrateBills(): void
     {
         $this->command->info('💰 Migrating bills...');
 
-        // Old bills reference cases via billable
-        $count = 0;
+        // The old table holds every clinic's bills (millions of rows), so read only the bills
+        // of the migrated cases, through bills_billable_index, instead of paging through it all.
+        // billable_type LIKE matches case-insensitively, as the old app's morph lookup did.
+        $oldBills = [];
+        foreach (array_chunk(array_keys($this->caseIdMap), 1000) as $oldCaseIds) {
+            $rows = DB::connection($this->oldDb)
+                ->table('bills')
+                ->whereIn('billable_id', $oldCaseIds)
+                ->where('billable_type', 'like', '%Case%')
+                ->get();
 
-        DB::connection($this->oldDb)
-            ->table('bills')
-            ->orderBy('id')
-            ->chunk(500, function ($oldBills) use (&$count) {
-        foreach ($oldBills as $oldBill) {
-            // Only migrate bills related to cases we migrated
-            if ($oldBill->billable_type === 'App\\Models\\CaseModel' || 
-                $oldBill->billable_type === 'App\\Models\\MedicalCase' ||
-                str_contains($oldBill->billable_type, 'Case')) {
-                
-                $newCaseId = $this->caseIdMap[$oldBill->billable_id] ?? null;
-                if (!$newCaseId) {
-                    continue;
-                }
-
-                // Patient/doctor were recorded while migrating the case
-                $owner = $this->caseOwnerMap[$oldBill->billable_id] ?? null;
-                if (!$owner) {
-                    continue;
-                }
-
-                $bill = Bill::withoutEvents(function () use ($oldBill, $owner, $newCaseId) {
-                    return Bill::create([
-                        'patient_id' => $owner['patient_id'],
-                        'billable_id' => $newCaseId,
-                        'billable_type' => CaseModel::class,
-                        'price' => $oldBill->price,
-                        'doctor_id' => $owner['doctor_id'],
-                        'use_credit' => (bool) ($oldBill->use_credit ?? false),
-                        // PaymentDate is the payment date reports bucket by (COALESCE(bill_date, created_at))
-                        'bill_date' => $oldBill->PaymentDate,
-                    ]);
-                });
-
-                // is_paid is not fillable on Bill, so it is set after create.
-                // Every old bill is a payment: the old app sums all bills as "paid" and has
-                // no is_paid column. PaymentDate is NULL on the payment entered together with
-                // the case, so it must not decide is_paid (that marked ~45% of payments unpaid).
-                $bill->is_paid = (bool) ($oldBill->is_paid ?? true);
-
-                // Preserve timestamps and soft delete status
-                $bill->created_at = $oldBill->created_at;
-                $bill->updated_at = $oldBill->updated_at;
-                $bill->deleted_at = $oldBill->deleted_at ?? null;
-                $bill->saveQuietly();
-
-                $count++;
+            foreach ($rows as $row) {
+                $oldBills[$row->id] = $row;
             }
         }
 
-                $this->command->info("   … {$count} bills migrated");
+        // Insert in old id order
+        ksort($oldBills);
+
+        $total = count($oldBills);
+        $count = 0;
+
+        foreach ($oldBills as $oldBill) {
+            $newCaseId = $this->caseIdMap[$oldBill->billable_id];
+            // Patient/doctor were recorded while migrating the case
+            $owner = $this->caseOwnerMap[$oldBill->billable_id];
+
+            $bill = Bill::withoutEvents(function () use ($oldBill, $owner, $newCaseId) {
+                return Bill::create([
+                    'patient_id' => $owner['patient_id'],
+                    'billable_id' => $newCaseId,
+                    'billable_type' => CaseModel::class,
+                    'price' => $oldBill->price,
+                    'doctor_id' => $owner['doctor_id'],
+                    'use_credit' => (bool) ($oldBill->use_credit ?? false),
+                    // PaymentDate is the payment date reports bucket by (COALESCE(bill_date, created_at))
+                    'bill_date' => $oldBill->PaymentDate,
+                ]);
             });
+
+            // is_paid is not fillable on Bill, so it is set after create.
+            // Every old bill is a payment received: the old app adds up every non-deleted bill
+            // as paid and never reads bills.is_paid. Copying is_paid is wrong both ways: most
+            // clinics left it at its default 0 (that marked almost all payments unpaid), and
+            // even in clinic 139, which sets it, "sum of all live bills >= price" reproduces the
+            // old cases.is_paid on more cases than "sum of is_paid=1 bills" does.
+            $bill->is_paid = true;
+
+            // Preserve timestamps and soft delete status (the old app leaves deleted bills out)
+            $bill->created_at = $oldBill->created_at;
+            $bill->updated_at = $oldBill->updated_at;
+            $bill->deleted_at = $oldBill->deleted_at ?? null;
+            $bill->saveQuietly();
+
+            $count++;
+            if ($count % 500 === 0) {
+                $this->command->info("   … {$count}/{$total} bills migrated");
+            }
+        }
 
         $this->command->info("   ✓ Migrated {$count} bills");
     }
@@ -997,12 +947,14 @@ class OldDatabaseMigrationSeeder extends Seeder
     {
         $this->command->info('🖼️ Migrating images...');
 
-        $oldImages = DB::connection($this->oldDb)->table('images')->get();
+        $oldImages = DB::connection($this->oldDb)->table('images')->orderBy('id')->get();
 
         $count = 0;
+        $skippedOlder = 0;
         foreach ($oldImages as $oldImage) {
             $newImageableId = null;
             $newImageableType = null;
+            $ownerCreatedAt = null;
 
             // Map imageable_type and imageable_id. Old types are inconsistently
             // cased ('App\\Models\\patients', 'App\\Models\\Cases'), so compare lowercased.
@@ -1011,12 +963,22 @@ class OldDatabaseMigrationSeeder extends Seeder
             if (str_contains($oldImageableType, 'patient')) {
                 $newImageableId = $this->patientIdMap[$oldImage->imageable_id] ?? null;
                 $newImageableType = Patient::class;
+                $ownerCreatedAt = $this->patientCreatedAt[$oldImage->imageable_id] ?? null;
             } elseif (str_contains($oldImageableType, 'case')) {
                 $newImageableId = $this->caseIdMap[$oldImage->imageable_id] ?? null;
                 $newImageableType = CaseModel::class;
+                $ownerCreatedAt = $this->caseOwnerMap[$oldImage->imageable_id]['created_at'] ?? null;
             }
 
             if (!$newImageableId || !$newImageableType) {
+                continue;
+            }
+
+            // The old app reused case ids, so some old images point at an id that now belongs
+            // to another clinic's later case (clinic 139: 24 case images from 2022-2025, all
+            // months older than the case). An image older than its owner is not the owner's.
+            if ($this->isOlderThanOwner($oldImage->created_at, $ownerCreatedAt)) {
+                $skippedOlder++;
                 continue;
             }
 
@@ -1038,14 +1000,140 @@ class OldDatabaseMigrationSeeder extends Seeder
         }
 
         $this->command->info("   ✓ Migrated {$count} images");
+        if ($skippedOlder) {
+            $this->command->warn("   ⚠ Skipped {$skippedOlder} images older than their case/patient (a reused old id, not this clinic's)");
+        }
+    }
+
+    /**
+     * Whether a record was created more than a day before the record it is attached to.
+     */
+    private function isOlderThanOwner($createdAt, $ownerCreatedAt): bool
+    {
+        return $createdAt && $ownerCreatedAt
+            && strtotime($createdAt) < strtotime($ownerCreatedAt) - 86400;
+    }
+
+    /**
+     * Recount this clinic's data in the old DB, independently of the id maps, and compare
+     * it with what was written, so a run that lost or changed data shows up right away.
+     * Returns false on any mismatch.
+     */
+    private function verifyMigration(): bool
+    {
+        $this->command->info('');
+        $this->command->info('🔎 Verifying migrated data against the old DB...');
+
+        if (!$this->oldPatientQuery) {
+            $this->command->warn('   ⚠ No patients were selected, nothing to verify');
+            return true;
+        }
+
+        $old = DB::connection($this->oldDb);
+
+        // Old side: the clinic's patients → their cases → bills / sessions / images
+        $oldPatients = fn () => clone $this->oldPatientQuery;
+        $oldCases = fn () => $old->table('cases')->whereIn('patient_id', $oldPatients()->select('id'));
+        $oldBills = fn () => $old->table('bills')->where('billable_type', 'like', '%Case%')->whereIn('billable_id', $oldCases()->select('id'));
+        $newBills = fn () => DB::table('bills')->where('billable_type', CaseModel::class);
+        // Images of the clinic's patients/cases, leaving out ones older than their owner (see migrateImages)
+        $oldImages = fn (string $ownerTable, string $type, $owners) => $old->table('images as i')
+            ->join("{$ownerTable} as o", 'o.id', '=', 'i.imageable_id')
+            ->where('i.imageable_type', 'like', $type)
+            ->whereIn('o.id', $owners->select('id'))
+            ->where(fn ($q) => $q->whereNull('i.created_at')->orWhereNull('o.created_at')
+                ->orWhereRaw('i.created_at >= o.created_at - INTERVAL 1 DAY'))
+            ->count();
+
+        $rows = [];
+        $check = function (string $label, $oldValue, $newValue, bool $money = false) use (&$rows) {
+            $format = fn ($v) => $money ? number_format((float) $v) : (string) (int) $v;
+            $ok = round((float) $oldValue, 2) === round((float) $newValue, 2);
+            $rows[] = [$label, $format($oldValue), $format($newValue), $ok ? '✓' : '✗'];
+            return $ok;
+        };
+
+        $results = [
+            $check('Patients (all)', $oldPatients()->count(), DB::table('patients')->count()),
+            $check('Patients (deleted)', $oldPatients()->whereNotNull('deleted_at')->count(), DB::table('patients')->whereNotNull('deleted_at')->count()),
+            $check('Patient credit balance', $oldPatients()->sum('credit_balance'), DB::table('patients')->sum('credit_balance'), true),
+            $check('Cases (all)', $oldCases()->count(), DB::table('cases')->count()),
+            $check('Cases (deleted)', $oldCases()->whereNotNull('deleted_at')->count(), DB::table('cases')->whereNotNull('deleted_at')->count()),
+            $check('Case prices (live cases)', $oldCases()->whereNull('deleted_at')->sum('price'), DB::table('cases')->whereNull('deleted_at')->sum('price'), true),
+            $check('Paid cases (live)', $oldCases()->whereNull('deleted_at')->where('is_paid', 1)->count(), DB::table('cases')->whereNull('deleted_at')->where('is_paid', 1)->count()),
+            $check('Bills (all)', $oldBills()->count(), $newBills()->count()),
+            $check('Bills (deleted)', $oldBills()->whereNotNull('deleted_at')->count(), $newBills()->whereNotNull('deleted_at')->count()),
+            $check('Payments (live bills)', $oldBills()->whereNull('deleted_at')->sum('price'), $newBills()->whereNull('deleted_at')->where('is_paid', 1)->sum('price'), true),
+            $check('Payments from credit (live)', $oldBills()->whereNull('deleted_at')->where('use_credit', 1)->sum('price'), $newBills()->whereNull('deleted_at')->where('use_credit', 1)->sum('price'), true),
+            $check('Payments (deleted bills)', $oldBills()->whereNotNull('deleted_at')->sum('price'), $newBills()->whereNotNull('deleted_at')->sum('price'), true),
+            $check('Sessions → notes', $old->table('sessions')->whereIn('case_id', $oldCases()->select('id'))->count(), DB::table('notes')->count()),
+            $check('Images', $oldImages('patients', '%patient%', $oldPatients()) + $oldImages('cases', '%case%', $oldCases()), DB::table('images')->count()),
+        ];
+
+        // Payments per doctor: a case's bills follow the case's doctor (old cases.doctor_id)
+        $oldByDoctor = [];
+        foreach ($old->table('bills')->join('cases', 'cases.id', '=', 'bills.billable_id')
+                     ->where('bills.billable_type', 'like', '%Case%')
+                     ->whereIn('cases.patient_id', $oldPatients()->select('id'))
+                     ->whereNull('bills.deleted_at')
+                     ->groupBy('cases.doctor_id')
+                     ->selectRaw('cases.doctor_id, SUM(bills.price) AS total')
+                     ->get() as $row) {
+            $newDoctorId = $this->doctorIdMap[$row->doctor_id] ?? null;
+            if ($newDoctorId) {
+                $oldByDoctor[$newDoctorId] = ($oldByDoctor[$newDoctorId] ?? 0) + $row->total;
+            }
+        }
+        $newByDoctor = $newBills()->whereNull('deleted_at')->groupBy('doctor_id')
+            ->selectRaw('doctor_id, SUM(price) AS total')->pluck('total', 'doctor_id');
+        $doctorNames = User::whereIn('id', array_keys($oldByDoctor))->pluck('name', 'id');
+        foreach ($oldByDoctor as $newDoctorId => $total) {
+            $results[] = $check('  Payments of ' . ($doctorNames[$newDoctorId] ?? "user {$newDoctorId}"), $total, $newByDoctor[$newDoctorId] ?? 0, true);
+        }
+
+        if ($expenseTable = $this->oldExpenseTable()) {
+            $oldExpenses = fn () => $old->table($expenseTable)->where('clinics_id', $this->oldClinicId);
+            $newTotal = 'price * COALESCE(quantity, 1)';
+            $results[] = $check('Expenses (count)', $oldExpenses()->count(), DB::table('clinic_expenses')->count());
+            $results[] = $check('Expenses (total)', $oldExpenses()->sum('price'), DB::table('clinic_expenses')->sum(DB::raw($newTotal)), true);
+            $results[] = $check('Expenses (paid)', $oldExpenses()->where('is_paid', 1)->sum('price'), DB::table('clinic_expenses')->where('is_paid', 1)->sum(DB::raw($newTotal)), true);
+        }
+
+        // Rows pointing at nothing would break pages in the new app
+        $orphans = DB::table('bills')->leftJoin('cases', 'cases.id', '=', 'bills.billable_id')->whereNull('cases.id')->count()
+            + DB::table('cases')->leftJoin('patients', 'patients.id', '=', 'cases.patient_id')->whereNull('patients.id')->count()
+            + DB::table('notes')->leftJoin('cases', 'cases.id', '=', 'notes.noteable_id')->whereNull('cases.id')->count()
+            + DB::table('cases')->whereNotNull('doctor_id')->whereNotIn('doctor_id', DB::table('users')->select('id'))->count();
+        $results[] = $check('Orphan rows (bill/case/note/doctor)', 0, $orphans);
+
+        $this->command->table(['Check', 'Old DB', 'New tenant', ''], $rows);
+
+        return !in_array(false, $results, true);
+    }
+
+    /**
+     * The old table holding this clinic's expenses: conjugationsv3, or the older
+     * conjugations table for clinics that never moved to v3 (clinic 139: v3 has 0 rows,
+     * conjugations 78). Null when neither has any.
+     */
+    private function oldExpenseTable(): ?string
+    {
+        foreach (['conjugationsv3', 'conjugations'] as $table) {
+            if ($this->oldTableExists($table)
+                && DB::connection($this->oldDb)->table($table)->where('clinics_id', $this->oldClinicId)->exists()) {
+                return $table;
+            }
+        }
+
+        return null;
     }
 
     /**
      * Migrate conjugations_categories → clinic_expense_categories.
-     * 
+     *
      * Old: conjugations_categories (id, name, doctors_id, clinic_id)
      * New: clinic_expense_categories (id, name, description, is_active, creator_id, updator_id)
-     * 
+     *
      * Note: Categories can be shared across clinics in the old system.
      * We migrate only the categories that are ACTUALLY USED by this clinic's expenses.
      */
@@ -1053,14 +1141,15 @@ class OldDatabaseMigrationSeeder extends Seeder
     {
         $this->command->info('📂 Migrating expense categories (conjugations_categories)...');
 
-        if (!$this->oldTableExists('conjugationsv3') || !$this->oldTableExists('conjugations_categories')) {
-            $this->command->warn('   ⚠ Old DB has no conjugations tables, skipping expense categories');
+        $expenseTable = $this->oldExpenseTable();
+        if (!$expenseTable || !$this->oldTableExists('conjugations_categories')) {
+            $this->command->warn('   ⚠ No old expenses for this clinic, skipping expense categories');
             return;
         }
 
         // Get category IDs that are actually used by this clinic's expenses
         $usedCategoryIds = DB::connection($this->oldDb)
-            ->table('conjugationsv3')
+            ->table($expenseTable)
             ->where('clinics_id', $this->oldClinicId)
             ->whereNotNull('conjugations_categories_id')
             ->pluck('conjugations_categories_id')
@@ -1125,23 +1214,28 @@ class OldDatabaseMigrationSeeder extends Seeder
     }
 
     /**
-     * Migrate conjugationsv3 → clinic_expenses.
-     * 
+     * Migrate conjugationsv3 (or conjugations) → clinic_expenses.
+     *
      * Old: conjugationsv3 (id, name, quantity, conjugations_categories_id, clinics_id, date, price, is_paid, doctor_id)
      * New: clinic_expenses (id, name, quantity, clinic_expense_category_id, date, price, is_paid, doctor_id, creator_id, updator_id)
+     *
+     * Old price is the line total (the old app sums price alone); the new app totals
+     * price × quantity. See expensePriceAndQuantity().
      */
     private function migrateExpenses(): void
     {
-        $this->command->info('💸 Migrating expenses (conjugationsv3)...');
+        $expenseTable = $this->oldExpenseTable();
+        $this->command->info('💸 Migrating expenses (' . ($expenseTable ?? 'none') . ')...');
 
-        if (!$this->oldTableExists('conjugationsv3')) {
-            $this->command->warn('   ⚠ Old DB has no conjugationsv3 table, skipping expenses');
+        if (!$expenseTable) {
+            $this->command->warn('   ⚠ No old expenses for this clinic, skipping expenses');
             return;
         }
 
         $oldExpenses = DB::connection($this->oldDb)
-            ->table('conjugationsv3')
+            ->table($expenseTable)
             ->where('clinics_id', $this->oldClinicId)
+            ->orderBy('id')
             ->get();
 
         $count = 0;
@@ -1170,13 +1264,15 @@ class OldDatabaseMigrationSeeder extends Seeder
                 }
             }
 
-            $expense = ClinicExpense::withoutEvents(function () use ($oldExpense, $newCategoryId, $newDoctorId) {
+            [$name, $price, $quantity] = $this->expensePriceAndQuantity($oldExpense);
+
+            $expense = ClinicExpense::withoutEvents(function () use ($oldExpense, $newCategoryId, $newDoctorId, $name, $price, $quantity) {
                 return ClinicExpense::create([
-                    'name' => $oldExpense->name,
-                    'quantity' => $oldExpense->quantity,
+                    'name' => $name,
+                    'quantity' => $quantity,
                     'clinic_expense_category_id' => $newCategoryId,
                     'date' => $oldExpense->date,
-                    'price' => $oldExpense->price,
+                    'price' => $price,
                     'is_paid' => $oldExpense->is_paid ?? false,
                     'doctor_id' => $newDoctorId,
                     'creator_id' => $newDoctorId,
@@ -1193,5 +1289,30 @@ class OldDatabaseMigrationSeeder extends Seeder
         }
 
         $this->command->info("   ✓ Migrated {$count} expenses");
+    }
+
+    /**
+     * [name, price, quantity] for the new expense, keeping price × quantity equal to the
+     * old line total. Copying price and quantity as they are would multiply the total
+     * (clinic 139: 32,054,000 would show as 80,812,000).
+     *
+     * A total that divides evenly becomes a unit price; otherwise the row keeps the
+     * total with quantity 1 and the old quantity moves into the name.
+     */
+    private function expensePriceAndQuantity(object $oldExpense): array
+    {
+        $name = $oldExpense->name;
+        $total = (float) $oldExpense->price;
+        $quantity = (int) ($oldExpense->quantity ?? 1);
+
+        if ($quantity <= 1) {
+            return [$name, $total, 1];
+        }
+
+        if (fmod($total, $quantity) == 0.0) {
+            return [$name, $total / $quantity, $quantity];
+        }
+
+        return [trim("{$name} (×{$quantity})"), $total, 1];
     }
 }

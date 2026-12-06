@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Traits\RecordsActivity;
 use App\Traits\HasEmbeddings;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -11,7 +12,12 @@ use Illuminate\Support\Str;
 
 class Patient extends Model
 {
-    use HasFactory, SoftDeletes, HasEmbeddings;
+    use HasFactory, SoftDeletes, HasEmbeddings, RecordsActivity;
+
+    /**
+     * Activity log: the public profile link token is logged as changed, never its value.
+     */
+    protected array $activityLogMasked = ['public_token'];
 
     /**
      * The attributes that are mass assignable.

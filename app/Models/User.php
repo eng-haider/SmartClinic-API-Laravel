@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Traits\RecordsActivity;
 use App\Traits\HasNotifications;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -12,7 +13,14 @@ use Tymon\JWTAuth\Contracts\JWTSubject;
 class User extends Authenticatable implements JWTSubject
 {
     /** @use HasFactory<\Database\Factories\UserFactory> */
-    use HasFactory, HasRoles, SoftDeletes, HasNotifications;
+    use HasFactory, HasRoles, SoftDeletes, HasNotifications, RecordsActivity;
+
+    /**
+     * Activity log: tokens that change by themselves are left out, and a password
+     * change is logged without the hash (see RecordsActivity).
+     */
+    protected array $activityLogIgnore = ['remember_token', 'onesignal_player_id'];
+    protected array $activityLogMasked = ['password'];
 
     /**
      * The guard name for Spatie Permission
