@@ -95,7 +95,7 @@ class TenantCaseCategoriesSeeder extends Seeder
             ['name' => 'Root Canal', 'name_ar' => 'علاج عصب', 'name_en' => 'Root Canal'],
             ['name' => 'Crown', 'name_ar' => 'تاج', 'name_en' => 'Crown'],
             ['name' => 'Bridge', 'name_ar' => 'جسر', 'name_en' => 'Bridge'],
-            ['name' => 'Implant', 'name_ar' => 'زراعة', 'name_en' => 'Implant'],
+            ['name' => 'Implant', 'name_ar' => 'زراعة', 'name_en' => 'Implant', 'is_implant' => true],
             ['name' => 'Orthodontics', 'name_ar' => 'تقويم الأسنان', 'name_en' => 'Orthodontics'],
             ['name' => 'Whitening', 'name_ar' => 'تبييض الأسنان', 'name_en' => 'Whitening'],
         ];

@@ -19,6 +19,7 @@ class CaseCategoryResource extends JsonResource
             'name' => $this->name,
             'category_type' => $this->category_type,
             'is_orthodontic' => (bool) $this->is_orthodontic,
+            'is_implant' => (bool) $this->is_implant,
             'is_active' => (bool) $this->is_active,
             'department_id' => $this->department_id,
             'order' => $this->order,

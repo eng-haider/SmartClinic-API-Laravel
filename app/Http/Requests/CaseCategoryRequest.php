@@ -29,6 +29,7 @@ class CaseCategoryRequest extends FormRequest
             'name' => 'required|string|max:255',
             'category_type' => 'required|in:dental,beauty,general',
             'is_orthodontic' => 'nullable|boolean',
+            'is_implant' => 'nullable|boolean',
             // Inactive categories are hidden when picking one for a new case;
             // cases that already use them keep them. Omit to leave unchanged.
             'is_active' => 'sometimes|boolean',
@@ -53,6 +54,7 @@ class CaseCategoryRequest extends FormRequest
             'category_type.required' => 'Category type is required',
             'category_type.in' => 'Category type must be dental, beauty, or general',
             'is_orthodontic.boolean' => 'Orthodontic flag must be true or false',
+            'is_implant.boolean' => 'Implant flag must be true or false',
             'is_active.boolean' => 'Active flag must be true or false',
             'department_id.exists' => 'Selected department does not exist',
             'order.integer' => 'Order must be an integer',

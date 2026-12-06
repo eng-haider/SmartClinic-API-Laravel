@@ -38,6 +38,7 @@ class CaseResource extends JsonResource
                 'id'             => $this->case_categores_id,
                 'name'           => $this->category?->name ?? 'N/A',
                 'is_orthodontic' => (bool) $this->category?->is_orthodontic,
+                'is_implant'     => (bool) $this->category?->is_implant,
             ]),
             'status' => $this->when($this->relationLoaded('status'), [
                 'id'      => $this->status_id,
