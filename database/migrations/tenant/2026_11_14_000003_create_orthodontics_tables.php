@@ -19,7 +19,7 @@ return new class extends Migration
     public function up(): void
     {
         // Original uploads: radiographs, face photos, 3D models.
-        Schema::create('orthodontic_files', function (Blueprint $table) {
+        $this->createIfMissing('orthodontic_files', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('case_id');
             // ceph_xray | face_frontal | face_smile | face_profile | intraoral_photo
@@ -45,7 +45,7 @@ return new class extends Migration
         });
 
         // DICOM studies (CBCT). Pixel data is never stored in MySQL.
-        Schema::create('orthodontic_cbct_studies', function (Blueprint $table) {
+        $this->createIfMissing('orthodontic_cbct_studies', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('case_id');
             $table->string('driver', 20); // local | orthanc
@@ -72,7 +72,7 @@ return new class extends Migration
             $table->index(['case_id', 'status']);
         });
 
-        Schema::create('orthodontic_cbct_instances', function (Blueprint $table) {
+        $this->createIfMissing('orthodontic_cbct_instances', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('study_id');
             $table->string('sop_instance_uid', 128);
@@ -97,7 +97,7 @@ return new class extends Migration
         // One saved analysis (ceph tracing, cast analysis, face analysis, CBCT
         // measurements, implant plan). The current state is kept here and
         // every save also writes an immutable revision row.
-        Schema::create('orthodontic_analyses', function (Blueprint $table) {
+        $this->createIfMissing('orthodontic_analyses', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('case_id');
             $table->string('type', 20); // ceph | cast | face | cbct
@@ -127,7 +127,7 @@ return new class extends Migration
             $table->index(['case_id', 'type']);
         });
 
-        Schema::create('orthodontic_analysis_revisions', function (Blueprint $table) {
+        $this->createIfMissing('orthodontic_analysis_revisions', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('analysis_id');
             $table->unsignedInteger('revision');
@@ -144,7 +144,7 @@ return new class extends Migration
 
         // One treatment plan per case. Follow-up visits use the existing case
         // notes (sessions), so they are not duplicated here.
-        Schema::create('orthodontic_treatment_plans', function (Blueprint $table) {
+        $this->createIfMissing('orthodontic_treatment_plans', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('case_id')->unique();
             // Initial assessment
@@ -184,7 +184,7 @@ return new class extends Migration
         });
 
         // Who did what: uploads, saves, file and DICOM access.
-        Schema::create('orthodontic_audit_logs', function (Blueprint $table) {
+        $this->createIfMissing('orthodontic_audit_logs', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('case_id')->nullable();
             $table->unsignedBigInteger('user_id')->nullable();
@@ -199,6 +199,18 @@ return new class extends Migration
             $table->index(['case_id', 'created_at']);
             $table->index(['subject_type', 'subject_id']);
         });
+    }
+
+    /**
+     * Some clinic databases already have a table without this migration recorded
+     * (copied from another clinic, or an earlier run that stopped halfway), so
+     * only the missing tables are created.
+     */
+    private function createIfMissing(string $name, Closure $callback): void
+    {
+        if (!Schema::hasTable($name)) {
+            Schema::create($name, $callback);
+        }
     }
 
     public function down(): void

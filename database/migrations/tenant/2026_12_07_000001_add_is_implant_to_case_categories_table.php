@@ -19,6 +19,12 @@ return new class extends Migration
      */
     public function up(): void
     {
+        // Already there (database copied from another clinic): its flags came with it,
+        // and flagging again could undo a category the clinic unflagged by hand
+        if (Schema::hasColumn('case_categories', 'is_implant')) {
+            return;
+        }
+
         Schema::table('case_categories', function (Blueprint $table) {
             $table->boolean('is_implant')->default(0)->after('is_orthodontic');
         });

@@ -11,6 +11,11 @@ return new class extends Migration
      */
     public function up(): void
     {
+        // Skip when the column is already there (database copied from another clinic)
+        if (Schema::hasColumn('case_categories', 'is_active')) {
+            return;
+        }
+
         Schema::table('case_categories', function (Blueprint $table) {
             $table->boolean('is_active')->default(true)->after('is_orthodontic');
         });

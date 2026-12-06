@@ -11,6 +11,12 @@ return new class extends Migration
      */
     public function up(): void
     {
+        // Some clinic databases already have the column without this migration
+        // recorded (copied from another clinic), so only add what is missing
+        if (Schema::hasColumn('case_categories', 'is_orthodontic')) {
+            return;
+        }
+
         Schema::table('case_categories', function (Blueprint $table) {
             $table->boolean('is_orthodontic')->default(0)->after('category_type');
         });

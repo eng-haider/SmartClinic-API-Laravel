@@ -16,13 +16,20 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('departments', function (Blueprint $table) {
-            $table->id();
-            $table->string('name');
-            $table->boolean('is_active')->default(true);
-            $table->softDeletes();
-            $table->timestamps();
-        });
+        // Each part is skipped when already there (database copied from another clinic)
+        if (!Schema::hasTable('departments')) {
+            Schema::create('departments', function (Blueprint $table) {
+                $table->id();
+                $table->string('name');
+                $table->boolean('is_active')->default(true);
+                $table->softDeletes();
+                $table->timestamps();
+            });
+        }
+
+        if (Schema::hasColumn('case_categories', 'department_id')) {
+            return;
+        }
 
         Schema::table('case_categories', function (Blueprint $table) {
             $table->unsignedBigInteger('department_id')->nullable()->after('is_active');

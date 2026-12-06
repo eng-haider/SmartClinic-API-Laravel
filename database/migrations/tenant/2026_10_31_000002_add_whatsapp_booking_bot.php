@@ -13,10 +13,17 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::table('booking_requests', function (Blueprint $table) {
-            // 'website' (the public booking page) or 'whatsapp' (the bot)
-            $table->string('source', 20)->default('website')->after('note');
-        });
+        // Each part is skipped when already there (database copied from another clinic)
+        if (!Schema::hasColumn('booking_requests', 'source')) {
+            Schema::table('booking_requests', function (Blueprint $table) {
+                // 'website' (the public booking page) or 'whatsapp' (the bot)
+                $table->string('source', 20)->default('website')->after('note');
+            });
+        }
+
+        if (Schema::hasTable('whatsapp_booking_sessions')) {
+            return;
+        }
 
         Schema::create('whatsapp_booking_sessions', function (Blueprint $table) {
             $table->id();

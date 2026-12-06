@@ -11,6 +11,11 @@ return new class extends Migration
      */
     public function up(): void
     {
+        // Skip when the column is already there (database copied from another clinic)
+        if (Schema::hasColumn('images', 'tooth_num')) {
+            return;
+        }
+
         Schema::table('images', function (Blueprint $table) {
             $table->string('tooth_num', 100)->nullable()->after('alt_text');
         });

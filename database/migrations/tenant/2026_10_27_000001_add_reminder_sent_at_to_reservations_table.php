@@ -11,6 +11,11 @@ return new class extends Migration
      */
     public function up(): void
     {
+        // Skip when the column is already there (database copied from another clinic)
+        if (Schema::hasColumn('reservations', 'reminder_sent_at')) {
+            return;
+        }
+
         Schema::table('reservations', function (Blueprint $table) {
             $table->timestamp('reminder_sent_at')->nullable()->after('is_waiting');
         });
