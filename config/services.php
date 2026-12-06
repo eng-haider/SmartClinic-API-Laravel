@@ -42,6 +42,14 @@ return [
         'embedding_model' => env('OPENAI_EMBEDDING_MODEL', 'text-embedding-3-small'),
     ],
 
+    // Patient lookup for a clinic's own website (PublicPatientLookupController):
+    // the clinics allowed to use it, comma separated, and an optional key the
+    // site must send as X-Lookup-Key (set the same value on the site).
+    'patient_lookup' => [
+        'tenants' => array_values(array_filter(array_map('trim', explode(',', (string) env('PUBLIC_PATIENT_LOOKUP_TENANTS', '_internationalspecializedcenter'))))),
+        'key' => env('PUBLIC_PATIENT_LOOKUP_KEY'),
+    ],
+
     // Free browser push notifications (see App\Services\WebPushService)
     'webpush' => [
         'subject' => env('VAPID_SUBJECT', 'mailto:admin@smartclinic.software'),

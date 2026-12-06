@@ -32,6 +32,7 @@ use App\Http\Controllers\NoteController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\ImageController;
 use App\Http\Controllers\PublicPatientController;
+use App\Http\Controllers\PublicPatientLookupController;
 use App\Http\Controllers\PublicBookingController;
 use App\Http\Controllers\BookingRequestController;
 use App\Http\Controllers\PatientPublicProfileController;
@@ -82,6 +83,18 @@ Route::middleware(['api', InitializeTenancyByPatientToken::class])
         Route::get('/{token}/cases', [PublicPatientController::class, 'cases']);
         Route::get('/{token}/images', [PublicPatientController::class, 'images']);
         Route::get('/{token}/reservations', [PublicPatientController::class, 'reservations']);
+    });
+
+// ============================================
+// PUBLIC PATIENT LOOKUP (No auth required)
+// A clinic's own website finds a patient by id + phone (its card's QR).
+// Clinic from ?clinic=ID or X-Tenant-ID; only clinics allowed in
+// config('services.patient_lookup.tenants') get an answer.
+// ============================================
+Route::middleware(['api', 'throttle:30,1', InitializeTenancyByPatientToken::class])
+    ->prefix('api/tenant/public')
+    ->group(function () {
+        Route::post('/patient-lookup', [PublicPatientLookupController::class, 'lookup']);
     });
 
 // ============================================
