@@ -58,6 +58,20 @@ class OldDatabaseMigrationSeeder extends Seeder
     private array $expenseCategoryIdMap = [];
 
     /**
+     * Old reservation status => new status. Old reservations only use 1 (فعال: still
+     * waiting) and 2 (متوقف: the old waiting list shows it as "تمت الزيارة", visited).
+     * New: 1 = Pending, 3 = Completed. Anything else becomes Pending.
+     */
+    private const RESERVATION_STATUS_MAP = [1 => 1, 2 => 3];
+
+    private int $reservationCount = 0;
+
+    /**
+     * Folder (on the tenant's public disk) that the old image files are copied into.
+     */
+    private const OLD_IMAGE_FOLDER = 'images/document/';
+
+    /**
      * old case id => ['patient_id' => int, 'doctor_id' => ?int, 'created_at' => ?string] (used by bills/images)
      */
     private array $caseOwnerMap = [];
@@ -181,6 +195,7 @@ class OldDatabaseMigrationSeeder extends Seeder
             DB::table('clinic_expenses')->truncate();
             DB::table('clinic_expense_categories')->truncate();
             DB::table('images')->truncate();
+            DB::table('reservations')->truncate();
             DB::table('bills')->truncate();
             DB::table('notes')->truncate();
             DB::table('cases')->truncate();
@@ -212,6 +227,7 @@ class OldDatabaseMigrationSeeder extends Seeder
             $this->migrateCaseCategories();
             $this->migrateUsers();
             $this->migratePatients();
+            $this->migrateReservations();
             $this->migrateCases();
             $this->migrateSessions();
             $this->migrateBills();
@@ -237,6 +253,7 @@ class OldDatabaseMigrationSeeder extends Seeder
         $this->command->info("   Clinic: {$oldClinic->name}");
         $this->command->info("   Users migrated: " . count($this->userIdMap));
         $this->command->info("   Patients migrated: " . count($this->patientIdMap));
+        $this->command->info("   Reservations migrated: {$this->reservationCount}");
         $this->command->info("   Cases migrated: " . count($this->caseIdMap));
         $this->command->info("   Statuses migrated: " . count($this->statusIdMap));
         $this->command->info("   Case Categories migrated: " . count($this->caseCategoryIdMap));
@@ -684,8 +701,61 @@ class OldDatabaseMigrationSeeder extends Seeder
     }
 
     /**
+     * Migrate this clinic's reservations (appointments) from old DB.
+     *
+     * Old reservations have the new columns already, and belong to the clinic through
+     * reservations.clinics_id. doctor_id is the old doctors.id; a reservation without a
+     * doctor stays without one, as in the old app. Rows are inserted directly: copied
+     * history gets no creator, no embeddings and no new-reservation events.
+     */
+    private function migrateReservations(): void
+    {
+        $this->command->info('📅 Migrating reservations...');
+
+        $query = DB::connection($this->oldDb)->table('reservations')->where('clinics_id', $this->oldClinicId);
+
+        $total = (clone $query)->count();
+        $this->command->info("   Found {$total} reservations for clinic {$this->oldClinicId}");
+
+        $skipped = 0;
+        $query->chunkById(1000, function ($oldReservations) use (&$skipped) {
+            $rows = [];
+            foreach ($oldReservations as $oldReservation) {
+                $newPatientId = $this->patientIdMap[$oldReservation->patient_id] ?? null;
+                if (!$newPatientId) {
+                    $skipped++;
+                    $this->command->warn("   ⚠ Reservation old:{$oldReservation->id} skipped: patient old:{$oldReservation->patient_id} was not migrated");
+                    continue;
+                }
+
+                $rows[] = [
+                    'patient_id' => $newPatientId,
+                    'doctor_id' => $this->doctorIdMap[$oldReservation->doctor_id ?? 0] ?? null,
+                    'status_id' => self::RESERVATION_STATUS_MAP[$oldReservation->status_id] ?? 1,
+                    'notes' => $oldReservation->notes,
+                    'reservation_start_date' => $oldReservation->reservation_start_date,
+                    'reservation_end_date' => $oldReservation->reservation_end_date,
+                    'reservation_from_time' => $oldReservation->reservation_from_time,
+                    'reservation_to_time' => $oldReservation->reservation_to_time,
+                    'is_waiting' => (bool) $oldReservation->is_waiting,
+                    'created_at' => $oldReservation->created_at,
+                    'updated_at' => $oldReservation->updated_at,
+                    'deleted_at' => $oldReservation->deleted_at,
+                ];
+            }
+
+            if ($rows) {
+                DB::table('reservations')->insert($rows);
+                $this->reservationCount += count($rows);
+            }
+        });
+
+        $this->command->info("   ✓ Migrated {$this->reservationCount} reservations" . ($skipped ? ", {$skipped} skipped" : ''));
+    }
+
+    /**
      * Migrate cases from old DB.
-     * 
+     *
      * Old: cases (patient_id, case_categores_id, notes, status_id, user_id, price, tooth_num, root_stuffing, is_paid)
      * New: cases (patient_id, doctor_id, case_categores_id, notes, status_id, price, tooth_num, root_stuffing, is_paid)
      * 
@@ -983,7 +1053,9 @@ class OldDatabaseMigrationSeeder extends Seeder
             }
 
             $image = Image::create([
-                'path' => $oldImage->image_url,
+                // The old app's files are copied into the tenant's public/images/document/
+                // folder (where the new app keeps uploaded documents); image_url is a bare name
+                'path' => self::OLD_IMAGE_FOLDER . basename($oldImage->image_url),
                 'disk' => 'public',
                 'type' => 'general',
                 'imageable_id' => $newImageableId,
@@ -1036,6 +1108,7 @@ class OldDatabaseMigrationSeeder extends Seeder
         $oldCases = fn () => $old->table('cases')->whereIn('patient_id', $oldPatients()->select('id'));
         $oldBills = fn () => $old->table('bills')->where('billable_type', 'like', '%Case%')->whereIn('billable_id', $oldCases()->select('id'));
         $newBills = fn () => DB::table('bills')->where('billable_type', CaseModel::class);
+        $oldReservations = fn () => $old->table('reservations')->where('clinics_id', $this->oldClinicId);
         // Images of the clinic's patients/cases, leaving out ones older than their owner (see migrateImages)
         $oldImages = fn (string $ownerTable, string $type, $owners) => $old->table('images as i')
             ->join("{$ownerTable} as o", 'o.id', '=', 'i.imageable_id')
@@ -1068,6 +1141,11 @@ class OldDatabaseMigrationSeeder extends Seeder
             $check('Payments (deleted bills)', $oldBills()->whereNotNull('deleted_at')->sum('price'), $newBills()->whereNotNull('deleted_at')->sum('price'), true),
             $check('Sessions → notes', $old->table('sessions')->whereIn('case_id', $oldCases()->select('id'))->count(), DB::table('notes')->count()),
             $check('Images', $oldImages('patients', '%patient%', $oldPatients()) + $oldImages('cases', '%case%', $oldCases()), DB::table('images')->count()),
+            $check('Reservations (all)', $oldReservations()->count(), DB::table('reservations')->count()),
+            $check('Reservations (deleted)', $oldReservations()->whereNotNull('deleted_at')->count(), DB::table('reservations')->whereNotNull('deleted_at')->count()),
+            $check('Reservations visited → Completed', $oldReservations()->where('status_id', 2)->count(), DB::table('reservations')->where('status_id', 3)->count()),
+            $check('Reservations with a doctor', $oldReservations()->whereNotNull('doctor_id')->count(), DB::table('reservations')->whereNotNull('doctor_id')->count()),
+            $check('Reservations waiting list', $oldReservations()->where('is_waiting', 1)->count(), DB::table('reservations')->where('is_waiting', 1)->count()),
         ];
 
         // Payments per doctor: a case's bills follow the case's doctor (old cases.doctor_id)
@@ -1103,8 +1181,9 @@ class OldDatabaseMigrationSeeder extends Seeder
         $orphans = DB::table('bills')->leftJoin('cases', 'cases.id', '=', 'bills.billable_id')->whereNull('cases.id')->count()
             + DB::table('cases')->leftJoin('patients', 'patients.id', '=', 'cases.patient_id')->whereNull('patients.id')->count()
             + DB::table('notes')->leftJoin('cases', 'cases.id', '=', 'notes.noteable_id')->whereNull('cases.id')->count()
-            + DB::table('cases')->whereNotNull('doctor_id')->whereNotIn('doctor_id', DB::table('users')->select('id'))->count();
-        $results[] = $check('Orphan rows (bill/case/note/doctor)', 0, $orphans);
+            + DB::table('cases')->whereNotNull('doctor_id')->whereNotIn('doctor_id', DB::table('users')->select('id'))->count()
+            + DB::table('reservations')->leftJoin('patients', 'patients.id', '=', 'reservations.patient_id')->whereNull('patients.id')->count();
+        $results[] = $check('Orphan rows (bill/case/note/doctor/reservation)', 0, $orphans);
 
         $this->command->table(['Check', 'Old DB', 'New tenant', ''], $rows);
 
