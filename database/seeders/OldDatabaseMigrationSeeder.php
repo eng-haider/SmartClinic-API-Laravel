@@ -1030,13 +1030,16 @@ class OldDatabaseMigrationSeeder extends Seeder
             // cased ('App\\Models\\patients', 'App\\Models\\Cases'), so compare lowercased.
             $oldImageableType = strtolower($oldImage->imageable_type);
 
+            // The short type names the app writes and reads ('Patient', 'Case'): the patient's
+            // photos and a case's images are looked up by exactly these, so an image stored as
+            // App\Models\Patient or App\Models\CaseModel would never show
             if (str_contains($oldImageableType, 'patient')) {
                 $newImageableId = $this->patientIdMap[$oldImage->imageable_id] ?? null;
-                $newImageableType = Patient::class;
+                $newImageableType = 'Patient';
                 $ownerCreatedAt = $this->patientCreatedAt[$oldImage->imageable_id] ?? null;
             } elseif (str_contains($oldImageableType, 'case')) {
                 $newImageableId = $this->caseIdMap[$oldImage->imageable_id] ?? null;
-                $newImageableType = CaseModel::class;
+                $newImageableType = 'Case';
                 $ownerCreatedAt = $this->caseOwnerMap[$oldImage->imageable_id]['created_at'] ?? null;
             }
 

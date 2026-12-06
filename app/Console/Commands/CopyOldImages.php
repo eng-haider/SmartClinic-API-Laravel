@@ -18,6 +18,8 @@ use Illuminate\Support\Facades\Storage;
  * https://smartclinicv5.tctate.com/case_photo/<name>), so this downloads only the files the
  * tenant's images table names, to public/images/document/<name> on the tenant's disk.
  * Records seeded before the seeder added that folder still hold a bare name, and get it here.
+ * Records seeded with a full class name as imageable_type (App\Models\Patient) are given the
+ * short name the app queries by ('Patient'), without which the patient page lists none of them.
  *
  * SAFE TO RUN MULTIPLE TIMES:
  * - Images uploaded in the new app (uuid file names) are never touched.
@@ -47,6 +49,17 @@ class CopyOldImages extends Command
     /** Downloads running at once. */
     private const PARALLEL = 8;
 
+    /**
+     * Full class names an older seeder stored => the short names the app reads. The patient's
+     * photos and a case's images are queried by exactly 'Patient' / 'Case', so an image
+     * stored under the class name never shows.
+     */
+    private const TYPES = [
+        'App\Models\Patient' => 'Patient',
+        'App\Models\CaseModel' => 'Case',
+        'App\Models\Case' => 'Case',
+    ];
+
     public function handle(): int
     {
         $tenant = Tenant::find($this->option('tenant'));
@@ -69,7 +82,7 @@ class CopyOldImages extends Command
 
             // Old images, with where each file belongs. Deleted images too: they can be restored.
             $old = [];
-            foreach (DB::table('images')->orderBy('id')->get(['id', 'path']) as $image) {
+            foreach (DB::table('images')->orderBy('id')->get(['id', 'path', 'imageable_type']) as $image) {
                 $name = basename($image->path);
                 if ($name === '' || preg_match(self::NEW_UPLOAD_NAME, $name)) {
                     continue;
@@ -80,6 +93,8 @@ class CopyOldImages extends Command
                     'name' => $name,
                     'path' => $image->path,
                     'target' => str_contains($image->path, '/') ? $image->path : self::FOLDER . $name,
+                    'type' => $image->imageable_type,
+                    'target_type' => self::TYPES[$image->imageable_type] ?? $image->imageable_type,
                 ];
 
                 if ($limit && count($old) >= $limit) {
@@ -89,6 +104,7 @@ class CopyOldImages extends Command
 
             $toDownload = array_values(array_filter($old, fn ($image) => !$disk->exists($image->target)));
             $toRepath = array_filter($old, fn ($image) => $image->path !== $image->target);
+            $toRetype = array_filter($old, fn ($image) => $image->type !== $image->target_type);
 
             $copied = 0;
             $missing = [];
@@ -121,6 +137,10 @@ class CopyOldImages extends Command
                 foreach ($toRepath as $image) {
                     DB::table('images')->where('id', $image->id)->update(['path' => $image->target]);
                 }
+
+                foreach ($toRetype as $image) {
+                    DB::table('images')->where('id', $image->id)->update(['imageable_type' => $image->target_type]);
+                }
             }
 
             $this->table(['', 'Images'], [
@@ -128,6 +148,7 @@ class CopyOldImages extends Command
                 ['File already there', count($old) - count($toDownload)],
                 [$dryRun ? 'To download' : 'Downloaded', $dryRun ? count($toDownload) : $copied],
                 [$dryRun ? 'Path to update (add ' . self::FOLDER . ')' : 'Paths updated', count($toRepath)],
+                [$dryRun ? 'Type to fix (so the page lists them)' : 'Types fixed', count($toRetype)],
                 ['Not on the old server', $dryRun ? '-' : count($missing)],
             ]);
 
