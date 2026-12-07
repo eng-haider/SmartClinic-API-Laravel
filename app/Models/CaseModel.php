@@ -3,6 +3,7 @@ namespace App\Models;
 use App\Traits\RecordsActivity;
 use App\Events\CaseCreated;
 use App\Events\CaseCompleted;
+use App\Services\ReservationAutoComplete;
 use App\Traits\HasEmbeddings;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -32,6 +33,9 @@ class CaseModel extends Model
             app()->terminating(function () use ($case) {
                 CaseCreated::dispatch($case);
             });
+
+            // The patient has been seen: close today's reservation (when the clinic wants it)
+            ReservationAutoComplete::forPatient($case->patient_id, $case->doctor_id);
         });
 
         static::updated(function (CaseModel $case) {

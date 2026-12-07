@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Traits\RecordsActivity;
 use App\Traits\HasEmbeddings;
+use App\Services\ReservationAutoComplete;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -24,6 +25,11 @@ class Bill extends Model
             if (auth()->check() && is_null($bill->creator_id)) {
                 $bill->creator_id = auth()->id();
             }
+        });
+
+        // The patient has paid: close today's reservation (when the clinic wants it)
+        static::created(function ($bill) {
+            ReservationAutoComplete::forPatient($bill->patient_id, $bill->doctor_id);
         });
 
         // Set updator_id when updating

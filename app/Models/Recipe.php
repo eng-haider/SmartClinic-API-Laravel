@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\ReservationAutoComplete;
 use App\Traits\RecordsActivity;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -10,6 +11,14 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 class Recipe extends Model
 {
     use HasFactory, SoftDeletes, RecordsActivity;
+
+    protected static function booted(): void
+    {
+        // The patient has been seen: close today's reservation (when the clinic wants it)
+        static::created(function (Recipe $recipe) {
+            ReservationAutoComplete::forPatient($recipe->patient_id, $recipe->doctors_id);
+        });
+    }
 
     /**
      * The attributes that are mass assignable.
