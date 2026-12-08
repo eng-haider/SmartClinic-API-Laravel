@@ -300,7 +300,9 @@ class BillController extends Controller
      */
     public function byPatient(Request $request, int $patientId): JsonResponse
     {
-        $perPage  = $request->input('per_page', 15);
+        // The patient page sums this list as "paid", so return every bill by default:
+        // a 15-row page silently dropped older payments from the patient's balance.
+        $perPage  = (int) $request->input('per_page', 1000);
         $doctorId = $this->getBillsDoctorIdFilter();
 
         $bills = $this->billRepository->getByPatient($patientId, $perPage, $doctorId);
