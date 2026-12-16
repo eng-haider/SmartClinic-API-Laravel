@@ -50,6 +50,11 @@ return [
         'key' => env('PUBLIC_PATIENT_LOOKUP_KEY'),
     ],
 
+    // The 3D planner web app that opens a patient's CBCT scan (ImagingStudyController)
+    'planner' => [
+        'url' => env('PLANNER_URL', 'https://planner.smartclinic.software'),
+    ],
+
     // Free browser push notifications (see App\Services\WebPushService)
     'webpush' => [
         'subject' => env('VAPID_SUBJECT', 'mailto:admin@smartclinic.software'),

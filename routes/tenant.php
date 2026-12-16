@@ -31,6 +31,8 @@ use App\Http\Controllers\SecretaryController;
 use App\Http\Controllers\NoteController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\ImageController;
+use App\Http\Controllers\ImagingStudyController;
+use App\Http\Controllers\PlannerController;
 use App\Http\Controllers\PublicPatientController;
 use App\Http\Controllers\PublicPatientLookupController;
 use App\Http\Controllers\PublicBookingController;
@@ -52,6 +54,8 @@ use App\Http\Controllers\Report\AppointmentReportController;
 use App\Http\Controllers\Report\OutstandingBalanceReportController;
 use App\Http\Controllers\AIController;
 use App\Http\Controllers\AIAgentController;
+use App\Http\Middleware\EnsureImagingEnabled;
+use App\Http\Middleware\EnsurePlannerToken;
 use App\Http\Middleware\EnsureTokenMatchesTenant;
 use App\Http\Controllers\AutomationRuleController;
 use App\Http\Controllers\AutomationTargetController;
@@ -281,6 +285,32 @@ Route::middleware([
 
     // Orthodontics module (optional, per clinic) - see app/Modules/Orthodontics
     require base_path('app/Modules/Orthodontics/routes.php');
+
+    // 3D Imaging (experimental, per clinic): a patient's CBCT scans
+    Route::middleware(['jwt', EnsureTokenMatchesTenant::class, EnsureImagingEnabled::class])
+        ->prefix('patients/{patient}/imaging-studies')
+        ->whereNumber(['patient', 'study'])
+        ->group(function () {
+            Route::get('/', [ImagingStudyController::class, 'index']);
+            Route::post('/', [ImagingStudyController::class, 'store']);
+            Route::post('{study}/files', [ImagingStudyController::class, 'upload']);
+            Route::post('{study}/complete', [ImagingStudyController::class, 'complete']);
+            Route::post('{study}/launch', [ImagingStudyController::class, 'launch']);
+            Route::delete('{study}', [ImagingStudyController::class, 'destroy']);
+        });
+
+    // The 3D planner (planner.smartclinic.software). Its own short-lived tokens, each
+    // for one scan, instead of 'jwt' - see EnsurePlannerToken
+    Route::prefix('planner')->group(function () {
+        Route::post('session', [PlannerController::class, 'session'])
+            ->middleware([EnsurePlannerToken::class . ':launch', EnsureImagingEnabled::class]);
+
+        Route::middleware([EnsurePlannerToken::class . ':session', EnsureImagingEnabled::class])->group(function () {
+            Route::get('study', [PlannerController::class, 'show']);
+            Route::get('study/files', [PlannerController::class, 'files']);
+            Route::put('study/plan', [PlannerController::class, 'savePlan']);
+        });
+    });
 
     // Clinic data export (patients, cases, bills) for Settings → Export data
     Route::get('clinic-export', [ClinicDataExportController::class, 'index']);

@@ -278,6 +278,13 @@ class TenantClinicSettingsSeeder extends Seeder
                 'is_active' => true,
             ],
             [
+                'setting_key' => 'enable_3d_imaging',
+                'setting_value' => '0',
+                'setting_type' => 'boolean',
+                'description' => '3D Imaging (experimental): CBCT scans on the patient page, opened in the implant planner',
+                'is_active' => true,
+            ],
+            [
                 'setting_key' => 'patient_age_input',
                 'setting_value' => 'birth_date',
                 'setting_type' => 'string',

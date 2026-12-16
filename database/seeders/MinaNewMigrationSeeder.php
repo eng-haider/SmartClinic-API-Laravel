@@ -15,10 +15,12 @@ use App\Models\CaseCategory;
 use App\Models\Status;
 use Spatie\Permission\Models\Role;
 use Database\Seeders\Concerns\ConvertsOldToothParts;
+use Database\Seeders\Concerns\MapsOldPatientSex;
 
 class MinaNewMigrationSeeder extends Seeder
 {
     use ConvertsOldToothParts;
+    use MapsOldPatientSex;
 
 
     /**
@@ -406,7 +408,7 @@ class MinaNewMigrationSeeder extends Seeder
                         'doctor_id' => $newDoctorId,
                         'phone' => $phone,
                         'systemic_conditions' => $oldPatient->systemic_conditions,
-                        'sex' => $oldPatient->sex,
+                        'sex' => $this->mapOldSex($oldPatient->sex),
                         'address' => $oldPatient->address,
                         'notes' => $oldPatient->notes,
                         'birth_date' => $oldPatient->birth_date,

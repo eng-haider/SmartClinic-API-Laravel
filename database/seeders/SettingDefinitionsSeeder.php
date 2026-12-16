@@ -296,6 +296,15 @@ class SettingDefinitionsSeeder extends Seeder
                 'is_required' => false,
             ],
             [
+                'setting_key' => 'enable_3d_imaging',
+                'setting_type' => 'boolean',
+                'default_value' => '0',
+                'description' => '3D Imaging (experimental): CBCT scans on the patient page, opened in the implant planner',
+                'category' => 'display',
+                'display_order' => 11,
+                'is_required' => false,
+            ],
+            [
                 'setting_key' => 'waiting_list_style',
                 'setting_type' => 'string',
                 'default_value' => 'table',

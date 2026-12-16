@@ -10,10 +10,11 @@ use App\Models\Patient;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Merges a duplicate patient record into the one the clinic keeps: every case, bill,
- * reservation, prescription, note, image, booking request, WhatsApp conversation and
+ * reservation, prescription, note, image, 3D scan, booking request, WhatsApp conversation and
  * automation target moves over, the kept record's empty details are filled from the
  * duplicate, and the duplicate is deleted. Switched on per clinic by the tenant's
  * can_merge_patients flag.
@@ -74,6 +75,11 @@ class PatientMergeService
 
             foreach (self::PATIENT_TABLES as $table) {
                 $moved[$table] = DB::table($table)->where('patient_id', $duplicate->id)->update(['patient_id' => $keep->id]);
+            }
+
+            // 3D scans: not in every clinic's database yet (tenants:migrate)
+            if (Schema::hasTable('imaging_studies')) {
+                $moved['imaging_studies'] = DB::table('imaging_studies')->where('patient_id', $duplicate->id)->update(['patient_id' => $keep->id]);
             }
 
             $moved['conversations'] = $this->moveConversations($keep, $duplicate);

@@ -20,6 +20,14 @@ class JwtMiddleware
             }
 
             JWTAuth::parseToken()->authenticate();
+
+            // A 3D planner token opens one scan, on the planner routes only.
+            if (JWTAuth::getPayload()->get('planner')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'This token is only valid for the 3D planner',
+                ], 403);
+            }
         } catch (JWTException $e) {
 
             return response()->json([
