@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Traits;
 
 use App\Http\Helpers\BillsIsolationHelper;
+use App\Http\Helpers\OwnDataOnly;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
@@ -63,6 +64,7 @@ trait DoctorFilterTrait
      * Does NOT check the doctor_bills_isolation clinic setting.
      *
      * - Super Doctor / Secretary / Admin → null (see everything)
+     * - Doctor while the clinic's doctors_own_data_only is on → user_id
      * - Doctor with view-all-bills permission → null
      * - Doctor without permission → user_id
      */
@@ -76,6 +78,10 @@ trait DoctorFilterTrait
         }
 
         if ($user->hasRole('doctor')) {
+            if (OwnDataOnly::doctorId($user)) {
+                return $user->id;
+            }
+
             $hasPermission = $user->hasPermissionTo('view-all-bills');
             \Log::info('DoctorFilter: Checking view-all-bills permission', [
                 'user_id'        => $user->id,
@@ -98,7 +104,7 @@ trait DoctorFilterTrait
      *
      * Used by: BillController only.
      *
-     * When doctor_bills_isolation = true:
+     * When doctor_bills_isolation = true, or doctors_own_data_only = true:
      *   → Doctor is ALWAYS isolated (ignores view-all-bills permission)
      * When doctor_bills_isolation = false (default):
      *   → Falls back to standard permission-based check
@@ -115,7 +121,7 @@ trait DoctorFilterTrait
         }
 
         if ($user->hasRole('doctor')) {
-            if (BillsIsolationHelper::isEnabled()) {
+            if (BillsIsolationHelper::isEnabled() || OwnDataOnly::doctorId($user)) {
                 \Log::info('BillsDoctorFilter: doctor_bills_isolation ON, returning user_id', [
                     'user_id' => $user->id,
                 ]);

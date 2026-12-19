@@ -183,9 +183,10 @@ class BillRepository
     }
 
     /**
-     * Get bills by patient
+     * Get bills by patient. $doctorId: only the bills that doctor added.
+     * $caseDoctorId: only the bills on that doctor's cases.
      */
-    public function getByPatient(int $patientId, int $perPage = 15, ?int $doctorId = null): LengthAwarePaginator
+    public function getByPatient(int $patientId, int $perPage = 15, ?int $doctorId = null, ?int $caseDoctorId = null): LengthAwarePaginator
     {
         $query = $this->query()
             ->with(['patient', 'doctor', 'billable.patient', 'billable.doctor', 'billable.category', 'billable.status'])
@@ -201,6 +202,11 @@ class BillRepository
 
         if ($doctorId !== null) {
             $query->where('doctor_id', $doctorId);
+        }
+
+        if ($caseDoctorId !== null) {
+            $query->whereIn('billable_type', CaseModel::BILLABLE_TYPES)
+                ->whereIn('billable_id', CaseModel::query()->where('doctor_id', $caseDoctorId)->select('id'));
         }
 
         return $query->orderBy('created_at', 'desc')->paginate($perPage);

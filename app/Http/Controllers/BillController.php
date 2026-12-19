@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Helpers\BillsIsolationHelper;
+use App\Http\Helpers\OwnDataOnly;
 use App\Http\Requests\BillRequest;
 use App\Http\Resources\BillResource;
 use App\Http\Controllers\Traits\DoctorFilterTrait;
@@ -303,9 +304,13 @@ class BillController extends Controller
         // The patient page sums this list as "paid", so return every bill by default:
         // a 15-row page silently dropped older payments from the patient's balance.
         $perPage  = (int) $request->input('per_page', 1000);
-        $doctorId = $this->getBillsDoctorIdFilter();
 
-        $bills = $this->billRepository->getByPatient($patientId, $perPage, $doctorId);
+        // doctors_own_data_only: the page lists only the doctor's cases, so it gets every
+        // payment on those cases (a secretary's too) and none on other doctors' cases.
+        $caseDoctorId = OwnDataOnly::doctorId(Auth::user());
+        $doctorId = $caseDoctorId === null ? $this->getBillsDoctorIdFilter() : null;
+
+        $bills = $this->billRepository->getByPatient($patientId, $perPage, $doctorId, $caseDoctorId);
 
         return response()->json([
             'success'    => true,

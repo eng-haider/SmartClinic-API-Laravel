@@ -81,8 +81,11 @@ class WarehouseService
     /**
      * Apply (or re-apply) the warehouse consumption for a case.
      *
-     * - When $items is null, the case category's default kit is used.
-     * - When $items is provided (even empty), it is the explicit source of truth.
+     * - When $items is null, the case category's default kit is used. The user
+     *   never saw that list, so a shortage must not stop the case from saving:
+     *   whatever is in stock is consumed and the low-stock alert is sent.
+     * - When $items is provided (even empty), it is the explicit source of truth
+     *   and asking for more than the stock is refused.
      * Previous consumption for the case is reversed first, then the new list is
      * applied, and cases.item_cost is recalculated from the consumed cost.
      *
@@ -96,18 +99,19 @@ class WarehouseService
             return;
         }
 
-        $consumedItems = DB::transaction(function () use ($case, $items) {
+        $touchedItems = DB::transaction(function () use ($case, $items) {
             // 1. Undo whatever this case consumed before (restores stock).
             $this->reverseCaseConsumption($case);
 
             // 2. Resolve the desired list: explicit wins, else category kit.
-            $desired = $items !== null
-                ? $items
-                : $this->defaultItemsForCategory($case->case_categores_id);
+            $fromKit = $items === null;
+            $desired = $fromKit
+                ? $this->defaultItemsForCategory($case->case_categores_id)
+                : $items;
 
             // 3. Apply the new consumption.
             $totalCost = 0.0;
-            $consumed = [];
+            $touched = [];
             foreach ($this->normalizeItems($desired) as $row) {
                 $item = WarehouseItem::lockForUpdate()->find($row['warehouse_item_id']);
                 if (!$item) {
@@ -119,7 +123,16 @@ class WarehouseService
                     continue;
                 }
 
-                $this->assertSufficientStock($item, $qty);
+                $touched[] = $item;
+
+                if ($fromKit) {
+                    $qty = min($qty, max(0, (int) $item->quantity));
+                    if ($qty === 0) {
+                        continue;
+                    }
+                } else {
+                    $this->assertSufficientStock($item, $qty);
+                }
 
                 $unitCost = (float) ($item->cost_price ?? 0);
 
@@ -140,18 +153,17 @@ class WarehouseService
                 );
 
                 $totalCost += $qty * $unitCost;
-                $consumed[] = $item;
             }
 
             // 4. Roll consumed cost into the case for profit reporting.
             $case->forceFill(['item_cost' => (int) round($totalCost)])->saveQuietly();
 
-            return $consumed;
+            return $touched;
         });
 
         // After the stock changes have committed, alert on anything that dropped
         // to (or below) its low-stock threshold.
-        foreach ($consumedItems as $item) {
+        foreach ($touchedItems as $item) {
             $this->notifyIfLowStock($item->refresh());
         }
     }

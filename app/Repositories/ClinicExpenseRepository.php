@@ -54,11 +54,11 @@ class ClinicExpenseRepository
     }
 
     /**
-     * Get all expenses with filters and pagination
+     * Get all expenses with filters and pagination. $doctorId: only that doctor's expenses.
      */
-    public function getAllWithFilters(array $filters, int $perPage = 15): LengthAwarePaginator
+    public function getAllWithFilters(array $filters, int $perPage = 15, ?int $doctorId = null): LengthAwarePaginator
     {
-        $query = $this->queryBuilder();
+        $query = $this->queryBuilder()->when($doctorId !== null, fn ($q) => $q->where('doctor_id', $doctorId));
         
         return $query->paginate($perPage);
     }
@@ -169,10 +169,11 @@ class ClinicExpenseRepository
     /**
      * Get expenses by date range
      */
-    public function getByDateRange(string $startDate, string $endDate): \Illuminate\Database\Eloquent\Collection
+    public function getByDateRange(string $startDate, string $endDate, ?int $doctorId = null): \Illuminate\Database\Eloquent\Collection
     {
         $query = $this->query()
             ->whereBetween('date', [$startDate, $endDate])
+            ->when($doctorId !== null, fn ($q) => $q->where('doctor_id', $doctorId))
             ->with(['category', 'doctor']);
         
         return $query->orderByDesc('date')->get();
@@ -183,10 +184,11 @@ class ClinicExpenseRepository
      * Creates a covering Bill for each expense that still has a remaining balance.
      * Returns counts of processed and skipped expenses.
      */
-    public function bulkMarkAsPaidByDateRange(string $startDate, string $endDate, ?int $categoryId = null): array
+    public function bulkMarkAsPaidByDateRange(string $startDate, string $endDate, ?int $categoryId = null, ?int $doctorId = null): array
     {
         $expenses = $this->query()
             ->whereBetween('date', [$startDate, $endDate])
+            ->when($doctorId !== null, fn ($q) => $q->where('doctor_id', $doctorId))
             ->where('is_paid', false)
             ->when($categoryId, fn($q) => $q->where('clinic_expense_category_id', $categoryId))
             ->get();
@@ -239,10 +241,11 @@ class ClinicExpenseRepository
     /**
      * Get unpaid expenses
      */
-    public function getUnpaid(): \Illuminate\Database\Eloquent\Collection
+    public function getUnpaid(?int $doctorId = null): \Illuminate\Database\Eloquent\Collection
     {
         return $this->query()
             ->where('is_paid', false)
+            ->when($doctorId !== null, fn ($q) => $q->where('doctor_id', $doctorId))
             ->with(['category', 'doctor'])
             ->orderByDesc('date')
             ->get();
@@ -291,9 +294,9 @@ class ClinicExpenseRepository
     /**
      * Get expense statistics
      */
-    public function getStatistics(?string $startDate = null, ?string $endDate = null): array
+    public function getStatistics(?string $startDate = null, ?string $endDate = null, ?int $doctorId = null): array
     {
-        $query = $this->query();
+        $query = $this->query()->when($doctorId !== null, fn ($q) => $q->where('doctor_id', $doctorId));
         
         if ($startDate && $endDate) {
             $query->whereBetween('date', [$startDate, $endDate]);
@@ -319,9 +322,10 @@ class ClinicExpenseRepository
      * so partially-paid expenses are split correctly. Unpaid = total - paid.
      * When no dates are given, all expenses are included.
      */
-    public function getDateSummary(?string $from = null, ?string $to = null): array
+    public function getDateSummary(?string $from = null, ?string $to = null, ?int $doctorId = null): array
     {
         $expenseQuery = $this->query()
+            ->when($doctorId !== null, fn ($q) => $q->where('doctor_id', $doctorId))
             ->when($from, fn ($q) => $q->where('date', '>=', $from))
             ->when($to, fn ($q) => $q->where('date', '<=', $to));
 
@@ -347,9 +351,9 @@ class ClinicExpenseRepository
     /**
      * Get summary statistics for filtered expenses
      */
-    public function getFilteredSummary(array $filters): array
+    public function getFilteredSummary(array $filters, ?int $doctorId = null): array
     {
-        $query = $this->queryBuilder();
+        $query = $this->queryBuilder()->when($doctorId !== null, fn ($q) => $q->where('doctor_id', $doctorId));
         
         // Clone the query to get different aggregations
         $baseQuery = clone $query;

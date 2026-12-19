@@ -113,6 +113,13 @@ class ClinicSettingRepository extends BaseRepository
      */
     public const STRICT_PAYMENTS_KEY = 'strict_payments';
 
+    /**
+     * When on, every doctor sees only their own cases and expenses (see OwnDataOnly).
+     * Only clinic admins may change it. Off (and missing) shows doctors the whole clinic
+     * as their permissions allow.
+     */
+    public const DOCTORS_OWN_DATA_ONLY_KEY = 'doctors_own_data_only';
+
     public function __construct(ClinicSetting $model)
     {
         parent::__construct($model);
@@ -478,7 +485,7 @@ class ClinicSettingRepository extends BaseRepository
         }
 
         // Financial category
-        if (in_array($key, ['tax_rate', 'enable_invoicing', 'default_payment_method', 'doctor_bills_isolation', self::STRICT_PAYMENTS_KEY])) {
+        if (in_array($key, ['tax_rate', 'enable_invoicing', 'default_payment_method', 'doctor_bills_isolation', self::STRICT_PAYMENTS_KEY, self::DOCTORS_OWN_DATA_ONLY_KEY])) {
             return 'financial';
         }
 
@@ -538,6 +545,7 @@ class ClinicSettingRepository extends BaseRepository
             'default_payment_method' => 21,
             'doctor_bills_isolation' => 22,
             'strict_payments' => 23,
+            'doctors_own_data_only' => 24,
 
             // Display (22-25)
             'show_image_case' => 22,

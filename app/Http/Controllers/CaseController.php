@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Helpers\OwnDataOnly;
 use App\Http\Requests\CaseRequest;
 use App\Http\Resources\CaseResource;
 use App\Models\DentalEncounterDetail;
@@ -116,7 +117,7 @@ class CaseController extends Controller
 
         // Multi-tenancy: Database is already isolated by tenant
         $doctorId = $this->getDoctorIdFilter();
-        $case = $this->caseRepository->getById($id, null, $doctorId);
+        $case = $this->caseRepository->getById($id, $doctorId);
 
         if (!$case) {
             return response()->json([
@@ -138,7 +139,8 @@ class CaseController extends Controller
     public function update(CaseRequest $request, int $id): JsonResponse
     {
         try {
-            $case = $this->caseRepository->getById($id);
+            // A case the doctor isn't shown (doctors_own_data_only) is not found for them
+            $case = $this->caseRepository->getById($id, OwnDataOnly::doctorId(Auth::user()));
 
             if (!$case) {
                 return response()->json([
@@ -211,7 +213,7 @@ class CaseController extends Controller
     public function destroy(int $id): JsonResponse
     {
         try {
-            $case = $this->caseRepository->getById($id);
+            $case = $this->caseRepository->getById($id, OwnDataOnly::doctorId(Auth::user()));
 
             if (!$case) {
                 return response()->json([
@@ -242,6 +244,7 @@ class CaseController extends Controller
      *       It only hides price/bills inside CaseResource for non-owned cases.
      *
      * - Super Doctor / Secretary / Admin → null (see all cases)
+     * - Doctor while the clinic's doctors_own_data_only is on → user_id (own cases only)
      * - Doctor with view-clinic-cases permission → null (see all cases)
      * - Doctor without view-clinic-cases permission → user_id (own cases only)
      */
@@ -252,6 +255,11 @@ class CaseController extends Controller
         // Admins always see all cases
         if ($user->hasRole('clinic_super_doctor') || $user->hasRole('secretary') || $user->hasRole('super_admin')) {
             return null;
+        }
+
+        // The clinic shows each doctor only their own cases, whatever their permissions
+        if ($ownDoctorId = OwnDataOnly::doctorId($user)) {
+            return $ownDoctorId;
         }
 
         // Doctor with view-clinic-cases permission sees all cases

@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Helpers\OwnDataOnly;
 use App\Http\Requests\ClinicExpenseRequest;
 use App\Http\Resources\ClinicExpenseResource;
+use App\Models\ClinicExpense;
 use App\Repositories\ClinicExpenseRepository;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -37,10 +39,11 @@ class ClinicExpenseController extends Controller
         $perPage = $request->input('per_page', 15);
 
         // Multi-tenancy: No need for clinic_id filter, database is already isolated by tenant
-        $expenses = $this->repository->getAllWithFilters($filters, $perPage, null);
+        $doctorId = $this->ownDoctorId();
+        $expenses = $this->repository->getAllWithFilters($filters, $perPage, $doctorId);
 
         // Calculate summary statistics for the filtered results
-        $summary = $this->repository->getFilteredSummary($filters, null);
+        $summary = $this->repository->getFilteredSummary($filters, $doctorId);
 
         return response()->json([
             'success' => true,
@@ -84,8 +87,12 @@ class ClinicExpenseController extends Controller
      */
     public function show(int $id): JsonResponse
     {
+        if ($this->isHidden($id)) {
+            return $this->notFound();
+        }
+
         // Multi-tenancy: No need for clinic_id filter, database is already isolated by tenant
-        $expense = $this->repository->getById($id, null);
+        $expense = $this->repository->getById($id);
 
         if (!$expense) {
             return response()->json([
@@ -106,6 +113,10 @@ class ClinicExpenseController extends Controller
      */
     public function update(ClinicExpenseRequest $request, int $id): JsonResponse
     {
+        if ($this->isHidden($id)) {
+            return $this->notFound();
+        }
+
         try {
             $expense = $this->repository->update($id, $request->validated());
 
@@ -127,6 +138,10 @@ class ClinicExpenseController extends Controller
      */
     public function destroy(int $id): JsonResponse
     {
+        if ($this->isHidden($id)) {
+            return $this->notFound();
+        }
+
         try {
             $this->repository->delete($id);
 
@@ -147,6 +162,10 @@ class ClinicExpenseController extends Controller
      */
     public function markAsPaid(int $id): JsonResponse
     {
+        if ($this->isHidden($id)) {
+            return $this->notFound();
+        }
+
         try {
             $expense = $this->repository->markAsPaid($id);
 
@@ -168,6 +187,10 @@ class ClinicExpenseController extends Controller
      */
     public function markAsUnpaid(int $id): JsonResponse
     {
+        if ($this->isHidden($id)) {
+            return $this->notFound();
+        }
+
         try {
             $expense = $this->repository->markAsUnpaid($id);
 
@@ -193,7 +216,7 @@ class ClinicExpenseController extends Controller
         $startDate = $request->input('start_date');
         $endDate = $request->input('end_date');
 
-        $statistics = $this->repository->getStatistics(null, $startDate, $endDate);
+        $statistics = $this->repository->getStatistics($startDate, $endDate, $this->ownDoctorId());
 
         return response()->json([
             'success' => true,
@@ -208,7 +231,7 @@ class ClinicExpenseController extends Controller
     public function unpaid(Request $request): JsonResponse
     {
         // Multi-tenancy: No need for clinic_id filter, database is already isolated by tenant
-        $expenses = $this->repository->getUnpaid();
+        $expenses = $this->repository->getUnpaid($this->ownDoctorId());
 
         return response()->json([
             'success' => true,
@@ -238,7 +261,7 @@ class ClinicExpenseController extends Controller
             $to = $request->input('to', now()->toDateString());
         }
 
-        $summary = $this->repository->getDateSummary($from, $to);
+        $summary = $this->repository->getDateSummary($from, $to, $this->ownDoctorId());
 
         return response()->json([
             'success' => true,
@@ -265,7 +288,7 @@ class ClinicExpenseController extends Controller
         $startDate = $request->input('start_date');
         $endDate = $request->input('end_date');
 
-        $expenses = $this->repository->getByDateRange($startDate, $endDate, null);
+        $expenses = $this->repository->getByDateRange($startDate, $endDate, $this->ownDoctorId());
 
         return response()->json([
             'success' => true,
@@ -288,7 +311,8 @@ class ClinicExpenseController extends Controller
         $result = $this->repository->bulkMarkAsPaidByDateRange(
             $request->input('from'),
             $request->input('to'),
-            $request->input('category_id')
+            $request->input('category_id'),
+            $this->ownDoctorId()
         );
 
         return response()->json([
@@ -296,6 +320,32 @@ class ClinicExpenseController extends Controller
             'message' => "{$result['marked']} expense(s) marked as paid, {$result['skipped']} already covered.",
             'data' => $result,
         ]);
+    }
+
+    /**
+     * The doctor whose expenses alone the user sees (doctors_own_data_only), or null.
+     */
+    private function ownDoctorId(): ?int
+    {
+        return OwnDataOnly::doctorId(Auth::user());
+    }
+
+    /**
+     * Another doctor's expense while the clinic shows each doctor only their own.
+     */
+    private function isHidden(int $id): bool
+    {
+        $doctorId = $this->ownDoctorId();
+
+        return $doctorId !== null && ! ClinicExpense::query()->whereKey($id)->where('doctor_id', $doctorId)->exists();
+    }
+
+    private function notFound(): JsonResponse
+    {
+        return response()->json([
+            'success' => false,
+            'message' => 'Expense not found',
+        ], 404);
     }
 
     // Note: getClinicIdByRole() method removed - no longer needed with multi-tenancy

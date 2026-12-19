@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Helpers\OwnDataOnly;
 use App\Http\Requests\ClinicSettingRequest;
 use App\Http\Resources\ClinicSettingResource;
 use App\Models\ClinicSetting;
@@ -87,6 +88,13 @@ class ClinicSettingController extends Controller
      */
     public function update(ClinicSettingRequest $request, string $key): JsonResponse
     {
+        if ($key === ClinicSettingRepository::DOCTORS_OWN_DATA_ONLY_KEY && ! OwnDataOnly::canChange($request->user())) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Only the clinic admin can change this setting.',
+            ], 403);
+        }
+
         try {
             // Check if setting exists (must be defined by super admin)
             $setting = $this->clinicSettingRepository->getByKey($key);
@@ -153,6 +161,12 @@ class ClinicSettingController extends Controller
                     $settingData['key'] === '' ||
                     !array_key_exists('value', $settingData)) {
                     $skipped[] = is_array($settingData) ? ($settingData['key'] ?? null) : null;
+                    continue;
+                }
+
+                // Only clinic admins choose whether doctors see only their own data. Left
+                // out quietly: the Settings page saves every setting in one request.
+                if ($settingData['key'] === ClinicSettingRepository::DOCTORS_OWN_DATA_ONLY_KEY && ! OwnDataOnly::canChange($request->user())) {
                     continue;
                 }
 

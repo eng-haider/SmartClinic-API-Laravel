@@ -224,6 +224,13 @@ class TenantClinicSettingsSeeder extends Seeder
                 'description' => 'When enabled, doctors with the "doctor" role can only see their own bills and cases. Admins and super-doctors are unaffected.',
                 'is_active' => true,
             ],
+            [
+                'setting_key' => 'doctors_own_data_only',
+                'setting_value' => '0',
+                'setting_type' => 'boolean',
+                'description' => 'Each doctor sees only their own cases (and the payments on them) and their own expenses. Only clinic admins can change it; admins and secretaries are not limited.',
+                'is_active' => true,
+            ],
 
             // ========================
             // DISPLAY CATEGORY

@@ -7,10 +7,13 @@ use App\Models\CaseModel;
 use App\Models\WarehouseItem;
 use App\Models\WarehouseTransaction;
 use App\Repositories\ClinicExpenseRepository;
+use App\Services\NotificationService;
 use App\Services\WarehouseService;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Database\Schema\Blueprint;
+use Mockery;
+use Mockery\MockInterface;
 use Tests\TestCase;
 
 /**
@@ -24,6 +27,9 @@ class WarehouseServiceTest extends TestCase
 {
     private WarehouseService $service;
 
+    /** Low-stock alerts go through this; nothing is really sent. */
+    private NotificationService&MockInterface $notifications;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -33,7 +39,8 @@ class WarehouseServiceTest extends TestCase
 
         $this->buildSchema();
 
-        $this->service = new WarehouseService(new ClinicExpenseRepository());
+        $this->notifications = Mockery::spy(NotificationService::class);
+        $this->service = new WarehouseService(new ClinicExpenseRepository(), $this->notifications);
     }
 
     private function buildSchema(): void
@@ -109,6 +116,18 @@ class WarehouseServiceTest extends TestCase
             $t->integer('order')->nullable();
             $t->integer('item_cost')->nullable();
             $t->boolean('without_detect_tooth')->default(false);
+            $t->boolean('is_active')->default(true);
+            $t->boolean('is_implant')->default(false);
+            $t->softDeletes();
+            $t->timestamps();
+        });
+
+        // Only read here: is there already an unread low-stock alert?
+        Schema::create('notifications', function (Blueprint $t) {
+            $t->id();
+            $t->string('type')->nullable();
+            $t->json('data')->nullable();
+            $t->boolean('is_read')->default(false);
             $t->softDeletes();
             $t->timestamps();
         });
@@ -287,6 +306,31 @@ class WarehouseServiceTest extends TestCase
             // Transaction rolled back — stock unchanged.
             $this->assertSame(2, $item->fresh()->quantity);
         }
+    }
+
+    public function test_default_kit_shortage_takes_what_is_left_and_alerts(): void
+    {
+        $short = $this->makeItem(['name' => 'Filler', 'quantity' => 1, 'cost_price' => 100]);
+        $empty = $this->makeItem(['name' => 'Cannula', 'quantity' => 0, 'cost_price' => 50]);
+        $plenty = $this->makeItem(['name' => 'Gauze', 'quantity' => 30, 'cost_price' => 10]);
+        $category = CaseCategory::create(['name' => 'Lips', 'category_type' => 'beauty']);
+        $category->warehouseItems()->attach([
+            $short->id => ['quantity' => 2],
+            $empty->id => ['quantity' => 1],
+            $plenty->id => ['quantity' => 4],
+        ]);
+        $case = $this->makeCase($category->id);
+
+        $this->service->syncCaseConsumption($case, null);
+
+        $this->assertSame(0, $short->fresh()->quantity);
+        $this->assertSame(0, $empty->fresh()->quantity, 'stock never goes negative');
+        $this->assertSame(26, $plenty->fresh()->quantity);
+        $this->assertSame(140, (int) $case->fresh()->item_cost, 'only what was really consumed costs');
+        $this->assertSame(2, $case->fresh()->warehouseItems()->count());
+
+        // One alert each for the two that ran out, none for the third.
+        $this->notifications->shouldHaveReceived('sendToAllUsers')->twice();
     }
 
     public function test_reverse_consumption_restores_stock(): void

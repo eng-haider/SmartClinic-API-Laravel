@@ -210,6 +210,15 @@ class SettingDefinitionsSeeder extends Seeder
                 'display_order' => 4,
                 'is_required' => false,
             ],
+            [
+                'setting_key' => 'doctors_own_data_only',
+                'setting_type' => 'boolean',
+                'default_value' => '0',
+                'description' => 'Each doctor sees only their own cases (and the payments on them) and their own expenses. Only clinic admins can change it; admins and secretaries are not limited.',
+                'category' => 'financial',
+                'display_order' => 5,
+                'is_required' => false,
+            ],
 
             // ========================
             // DISPLAY CATEGORY
