@@ -14,6 +14,14 @@ use Tymon\JWTAuth\Facades\JWTAuth;
 
 class AuthController extends Controller
 {
+    /** What the register page shows, never the exception itself: [Arabic, English] */
+    private const REGISTER_ERRORS = [
+        'phone_taken' => ['رقم الهاتف مسجل مسبقاً.', 'Phone number is already registered.'],
+        'email_taken' => ['البريد الإلكتروني مسجل مسبقاً.', 'Email is already registered.'],
+        'no_slots'    => ['التسجيل غير متاح حالياً، يرجى التواصل مع الدعم.', 'Registration is not available right now. Please contact support.'],
+        'failed'      => ['تعذر إنشاء الحساب، يرجى المحاولة مرة أخرى أو التواصل مع الدعم.', 'The account could not be created. Please try again or contact support.'],
+    ];
+
     /**
      * Create a new controller instance
      */
@@ -60,12 +68,25 @@ class AuthController extends Controller
                     ],
                 ],
             ], 201);
-        } catch (\Exception $e) {
-            return response()->json([
-                'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+        } catch (\DomainException $e) {
+            return $this->registerError($request, $e->getMessage(), 422);
+        } catch (\Throwable $e) {
+            report($e);
+
+            return $this->registerError($request, 'failed', 500);
         }
+    }
+
+    private function registerError(Request $request, string $key, int $status): JsonResponse
+    {
+        [$ar, $en] = self::REGISTER_ERRORS[$key] ?? self::REGISTER_ERRORS['failed'];
+        $english = str_starts_with(strtolower((string) $request->header('Accept-Language', 'ar')), 'en');
+
+        return response()->json([
+            'success' => false,
+            'message' => $english ? $en : $ar,
+            'message_ar' => $ar,
+        ], $status);
     }
 
     /**

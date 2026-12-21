@@ -28,6 +28,8 @@ class AuthService
 
     /**
      * Register a new clinic with full database pool setup (migrate + seed).
+     *
+     * @throws \DomainException with a key of AuthController::REGISTER_ERRORS
      */
     public function register(array $data): array
     {
@@ -35,25 +37,19 @@ class AuthService
 
         // Check if phone exists
         if (!empty($data['phone']) && $this->userRepository->phoneExists($data['phone'])) {
-            throw new \Exception('Phone already registered');
+            throw new \DomainException('phone_taken');
         }
 
         if (!empty($data['email']) && $this->userRepository->emailExists($data['email'])) {
-            throw new \Exception('Email already registered');
+            throw new \DomainException('email_taken');
         }
 
         // Check pool availability
         if (DatabasePool::availableCount() === 0) {
-            throw new \Exception('Service temporarily unavailable: no database slots available. Contact administrator.');
+            throw new \DomainException('no_slots');
         }
 
-        // Generate unique tenant ID from clinic name
-        $baseId   = '_' . preg_replace('/[^a-z0-9]+/', '_', strtolower($data['clinic_name']));
-        $tenantId = $baseId;
-        $counter  = 1;
-        while (Tenant::where('id', $tenantId)->exists()) {
-            $tenantId = $baseId . '_' . $counter++;
-        }
+        $tenantId = Tenant::uniqueIdFor($data['clinic_name']);
 
         // Claim a database from the pool (atomic)
         $poolSlot         = DatabasePool::claim($tenantId);

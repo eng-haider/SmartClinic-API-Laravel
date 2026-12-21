@@ -56,7 +56,7 @@ class TenantController extends Controller
             ], 422);
         }
 
-        $generatedId = $this->generateUniqueTenantId($name);
+        $generatedId = Tenant::uniqueIdFor($name);
         $prefix = config('tenancy.database.prefix', 'tenant');
         $cleanName = ltrim($generatedId, '_'); // Remove leading underscore
         $databaseName = $prefix . '_' . $cleanName; // u876784197_tenant_haider
@@ -135,7 +135,7 @@ class TenantController extends Controller
         }
 
         // ── Generate tenant ID ────────────────────────────────────────────
-        $tenantId = $this->generateUniqueTenantId($validated['name']);
+        $tenantId = Tenant::uniqueIdFor($validated['name']);
         $publicSlug = $this->generateUniquePublicSlug($validated['name']);
 
         Log::info('=== CREATING NEW TENANT ===', [
@@ -325,36 +325,6 @@ class TenantController extends Controller
                 'message_ar' => 'فشل في إعداد قاعدة البيانات. تم التراجع عن جميع التغييرات.',
             ], 500);
         }
-    }
-
-    /**
-     * Generate a unique tenant ID based on clinic name
-     * Note: Database must be manually created on Hostinger
-     */
-    private function generateUniqueTenantId(string $clinicName): string
-    {
-        $baseId = Str::slug($clinicName, '_');
-        
-        // If slug is empty or invalid (e.g. Arabic/non-Latin name), use fallback
-        if (empty($baseId) || is_numeric($baseId) || strlen($baseId) < 2) {
-            $baseId = preg_replace('/[^a-z0-9]+/i', '_', strtolower($clinicName));
-            $baseId = trim($baseId, '_');
-        }
-
-        // If still empty or contains no alphanumeric chars (pure Arabic/non-ASCII), generate from hash
-        if (empty($baseId) || strlen($baseId) < 2 || !preg_match('/[a-z0-9]/i', $baseId)) {
-            $baseId = 'clinic_' . substr(md5($clinicName), 0, 8);
-        }
-        
-        $counter = 1;
-        $attemptId = '_' . $baseId;
-        
-        // Keep trying until we find a unique tenant ID (only check tenant table, not database)
-        while (Tenant::where('id', $attemptId)->exists()) {
-            $attemptId = '_' . $baseId . '_' . $counter++;
-        }
-        
-        return $attemptId;
     }
 
     /**

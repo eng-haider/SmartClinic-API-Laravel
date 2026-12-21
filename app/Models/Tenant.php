@@ -8,7 +8,9 @@ use Stancl\Tenancy\Database\Models\Tenant as BaseTenant;
 use Stancl\Tenancy\Contracts\TenantWithDatabase;
 use Stancl\Tenancy\Database\Concerns\HasDatabase;
 use Stancl\Tenancy\Database\Concerns\HasDomains;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class Tenant extends BaseTenant implements TenantWithDatabase
 {
@@ -46,6 +48,32 @@ class Tenant extends BaseTenant implements TenantWithDatabase
     public function getKeyType()
     {
         return 'string';
+    }
+
+    /**
+     * A free ID for a new clinic, made from its name: "مياس كلينك" → "_myas_klynk".
+     *
+     * An ID left behind in `clinics` or `users` by a deleted clinic counts as taken:
+     * reusing it fails on the primary key, or lets the old logins into the new clinic.
+     */
+    public static function uniqueIdFor(string $clinicName): string
+    {
+        $base = rtrim(substr(Str::slug($clinicName, '_'), 0, 50), '_');
+        $base = '_' . ($base !== '' ? $base : 'clinic');
+
+        $central = DB::connection(config('tenancy.database.central_connection'));
+        $id = $base;
+        $counter = 1;
+
+        while (
+            $central->table('tenants')->where('id', $id)->exists()
+            || $central->table('clinics')->where('id', $id)->exists()
+            || $central->table('users')->where('clinic_id', $id)->exists()
+        ) {
+            $id = $base . '_' . $counter++;
+        }
+
+        return $id;
     }
 
     /**
