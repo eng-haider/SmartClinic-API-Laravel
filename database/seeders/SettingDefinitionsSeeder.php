@@ -314,6 +314,15 @@ class SettingDefinitionsSeeder extends Seeder
                 'is_required' => false,
             ],
             [
+                'setting_key' => 'orthodontics_new_ui',
+                'setting_type' => 'boolean',
+                'default_value' => '0',
+                'description' => 'New orthodontics layout on the patient page: a summary card per orthodontic case, with follow-up sessions added in the orthodontics window. Off keeps the notes box under the case.',
+                'category' => 'display',
+                'display_order' => 12,
+                'is_required' => false,
+            ],
+            [
                 'setting_key' => 'waiting_list_style',
                 'setting_type' => 'string',
                 'default_value' => 'table',

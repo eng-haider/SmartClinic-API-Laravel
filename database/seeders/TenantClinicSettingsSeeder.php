@@ -292,6 +292,13 @@ class TenantClinicSettingsSeeder extends Seeder
                 'is_active' => true,
             ],
             [
+                'setting_key' => 'orthodontics_new_ui',
+                'setting_value' => '0',
+                'setting_type' => 'boolean',
+                'description' => 'New orthodontics layout on the patient page: a summary card per orthodontic case, with follow-up sessions added in the orthodontics window. Off keeps the notes box under the case.',
+                'is_active' => true,
+            ],
+            [
                 'setting_key' => 'patient_age_input',
                 'setting_value' => 'birth_date',
                 'setting_type' => 'string',
