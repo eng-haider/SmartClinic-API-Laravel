@@ -292,6 +292,13 @@ class TenantClinicSettingsSeeder extends Seeder
                 'is_active' => true,
             ],
             [
+                'setting_key' => 'enable_patient_raffle',
+                'setting_value' => '0',
+                'setting_type' => 'boolean',
+                'description' => 'Patient raffle page: a winner drawn at random among patients whose total bills reach an amount. Off hides the page.',
+                'is_active' => true,
+            ],
+            [
                 'setting_key' => 'orthodontics_new_ui',
                 'setting_value' => '0',
                 'setting_type' => 'boolean',

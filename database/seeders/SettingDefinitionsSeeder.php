@@ -314,6 +314,15 @@ class SettingDefinitionsSeeder extends Seeder
                 'is_required' => false,
             ],
             [
+                'setting_key' => 'enable_patient_raffle',
+                'setting_type' => 'boolean',
+                'default_value' => '0',
+                'description' => 'Patient raffle page: a winner drawn at random among patients whose total bills reach an amount. Off hides the page.',
+                'category' => 'display',
+                'display_order' => 13,
+                'is_required' => false,
+            ],
+            [
                 'setting_key' => 'orthodontics_new_ui',
                 'setting_type' => 'boolean',
                 'default_value' => '0',
