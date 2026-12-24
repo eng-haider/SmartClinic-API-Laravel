@@ -12,6 +12,7 @@ use App\Models\Status;
 use App\Models\CaseCategory;
 use App\Models\FromWhereCome;
 use App\Models\ClinicExpenseCategory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Carbon\Carbon;
 
@@ -237,17 +238,38 @@ class ReportsRepository
      */
 
     /**
-     * Get bills summary
+     * Bills of patients' cases: where every revenue figure starts.
+     *
+     * Bills are polymorphic: the table also holds clinic-expense, reservation and
+     * standalone bills. A paid expense is stored as a paid bill, so counting those
+     * would add money the clinic spent to its income.
+     *
+     * Deleting a case keeps its bills, and the totals go on counting that money as
+     * collected. $listedOnly leaves out the bills of deleted cases and patients, as the
+     * payments table does (ReportsTableRepository::getRevenuePayments), for figures
+     * shown next to it.
      */
-    public function getBillsSummary($doctorId = null, ?string $dateFrom = null, ?string $dateTo = null): array
+    private function caseBills($doctorId, ?string $dateFrom, ?string $dateTo, bool $listedOnly = false): Builder
     {
-        $query = Bill::query();
-        
+        $query = Bill::query()
+            ->whereIn('billable_type', self::CASE_BILLABLE_TYPES)
+            ->when($listedOnly, fn ($q) => $q->whereIn('billable_id', CaseModel::query()->select('id')->whereHas('patient')));
+
         if ($doctorId) {
             $query->where('doctor_id', $doctorId);
         }
-        
+
         $this->applyDateFilter($query, $dateFrom, $dateTo, self::REVENUE_DATE_EXPR);
+
+        return $query;
+    }
+
+    /**
+     * Get bills summary
+     */
+    public function getBillsSummary($doctorId = null, ?string $dateFrom = null, ?string $dateTo = null, bool $listedOnly = false): array
+    {
+        $query = $this->caseBills($doctorId, $dateFrom, $dateTo, $listedOnly);
 
         $totalBills = (clone $query)->count();
         $paidBills = (clone $query)->where('is_paid', true)->count();
@@ -266,42 +288,19 @@ class ReportsRepository
     }
 
     /**
-     * Get revenue by date range.
-     *
-     * Revenue = payments collected for patient cases only. Bills are polymorphic
-     * (a single bills table also holds clinic-expense, reservation and standalone
-     * payments), so we restrict to case bills here — otherwise expense-covering
-     * bills would be counted as income and inflate revenue.
+     * Get revenue by date range: payments collected for patient cases, see caseBills().
      */
     public function getRevenueByDateRange($doctorId = null, ?string $dateFrom = null, ?string $dateTo = null): int
     {
-        $query = Bill::query()
-            ->where('is_paid', true)
-            ->whereIn('billable_type', self::CASE_BILLABLE_TYPES);
-
-        if ($doctorId) {
-            $query->where('doctor_id', $doctorId);
-        }
-
-        $this->applyDateFilter($query, $dateFrom, $dateTo, self::REVENUE_DATE_EXPR);
-
-        return (int) ($query->sum('price') ?? 0);
+        return (int) $this->caseBills($doctorId, $dateFrom, $dateTo)->where('is_paid', true)->sum('price');
     }
 
     /**
      * Get revenue trend
      */
-    public function getRevenueTrend($doctorId = null, string $period = 'month', ?string $dateFrom = null, ?string $dateTo = null): array
+    public function getRevenueTrend($doctorId = null, string $period = 'month', ?string $dateFrom = null, ?string $dateTo = null, bool $listedOnly = false): array
     {
-        $query = Bill::query()
-            ->where('is_paid', true)
-            ->whereIn('billable_type', self::CASE_BILLABLE_TYPES);
-
-        if ($doctorId) {
-            $query->where('doctor_id', $doctorId);
-        }
-        
-        $this->applyDateFilter($query, $dateFrom, $dateTo, self::REVENUE_DATE_EXPR);
+        $query = $this->caseBills($doctorId, $dateFrom, $dateTo, $listedOnly)->where('is_paid', true);
 
         return $this->groupByPeriodWithSum($query, self::REVENUE_DATE_EXPR, 'price', $period);
     }
@@ -311,21 +310,13 @@ class ReportsRepository
      */
     public function getRevenueByDoctor($doctorId = null, ?string $dateFrom = null, ?string $dateTo = null): array
     {
-        $query = Bill::query()
+        $results = $this->caseBills($doctorId, $dateFrom, $dateTo)
             ->select('doctor_id', DB::raw('SUM(price) as total_revenue'), DB::raw('COUNT(*) as bills_count'))
             ->with('doctor:id,name,email')
             ->where('is_paid', true)
-            ->whereIn('billable_type', self::CASE_BILLABLE_TYPES)
             ->whereNotNull('doctor_id')
-            ->groupBy('doctor_id');
-
-        if ($doctorId) {
-            $query->where('doctor_id', $doctorId);
-        }
-
-        $this->applyDateFilter($query, $dateFrom, $dateTo, self::REVENUE_DATE_EXPR);
-
-        $results = $query->get();
+            ->groupBy('doctor_id')
+            ->get();
 
         return $results->map(function ($item) {
             return [
@@ -342,13 +333,7 @@ class ReportsRepository
      */
     public function getBillsByPaymentStatus($doctorId = null, ?string $dateFrom = null, ?string $dateTo = null): array
     {
-        $query = Bill::query();
-        
-        if ($doctorId) {
-            $query->where('doctor_id', $doctorId);
-        }
-        
-        $this->applyDateFilter($query, $dateFrom, $dateTo, self::REVENUE_DATE_EXPR);
+        $query = $this->caseBills($doctorId, $dateFrom, $dateTo);
 
         $paid = (clone $query)->where('is_paid', true)->count();
         $unpaid = (clone $query)->where('is_paid', false)->count();
@@ -825,7 +810,8 @@ class ReportsRepository
         $result = [];
         foreach ($doctors as $doctor) {
             $casesQuery = CaseModel::where('doctor_id', $doctor->id);
-            $billsQuery = Bill::where('doctor_id', $doctor->id)->where('is_paid', true);
+            // Case bills only: a paid expense is a paid bill too (see caseBills())
+            $billsQuery = Bill::where('doctor_id', $doctor->id)->where('is_paid', true)->whereIn('billable_type', self::CASE_BILLABLE_TYPES);
             $reservationsQuery = Reservation::where('doctor_id', $doctor->id);
             $patientsQuery = Patient::where('doctor_id', $doctor->id);
             

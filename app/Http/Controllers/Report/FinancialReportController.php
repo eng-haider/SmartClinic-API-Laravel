@@ -41,7 +41,8 @@ class FinancialReportController extends Controller
         $doctorId = $this->getReportDoctorIdFilter($request);
 
         // Multi-tenancy: No need for clinic_id, database is already isolated by tenant
-        $summary = $this->reportsRepository->getBillsSummary($doctorId, $dateFrom, $dateTo);
+        // Shown above the payments table of the revenue report, so it counts the same payments
+        $summary = $this->reportsRepository->getBillsSummary($doctorId, $dateFrom, $dateTo, listedOnly: true);
 
         return response()->json([
             'success' => true,
@@ -105,6 +106,8 @@ class FinancialReportController extends Controller
             'date_from' => 'nullable|date',
             'date_to' => 'nullable|date|after_or_equal:date_from',
             'period' => 'nullable|in:day,week,month,year',
+            // Leave out payments of deleted cases and patients, as the payments table does
+            'listed_only' => 'nullable|boolean',
         ]);
 
         $dateFrom = $request->input('date_from');
@@ -114,7 +117,7 @@ class FinancialReportController extends Controller
         $doctorId = $this->getReportDoctorIdFilter($request);
 
         // Multi-tenancy: No need for clinic_id, database is already isolated by tenant
-        $data = $this->reportsRepository->getRevenueTrend($doctorId, $period, $dateFrom, $dateTo);
+        $data = $this->reportsRepository->getRevenueTrend($doctorId, $period, $dateFrom, $dateTo, $request->boolean('listed_only'));
 
         return response()->json([
             'success' => true,
