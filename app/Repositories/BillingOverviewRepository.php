@@ -112,7 +112,7 @@ class BillingOverviewRepository
         $query = DB::table('patients')
             ->joinSub($caseBalances, 'balances', 'balances.patient_id', '=', 'patients.id')
             ->whereNull('patients.deleted_at')
-            ->select('patients.id', 'patients.name', 'patients.phone', 'balances.case_count',
+            ->select('patients.id', 'patients.name', 'patients.phone', 'patients.qr_code', 'balances.case_count',
                 'balances.unpaid_case_count', 'balances.total_price', 'balances.paid_amount', 'balances.unpaid_amount',
                 'balances.last_payment_at', 'balances.last_visit_at', 'balances.period_paid_amount', 'balances.period_payment_count');
 
@@ -160,6 +160,8 @@ class BillingOverviewRepository
             'id' => (int) $patient->id,
             'name' => $patient->name,
             'phone' => $patient->phone,
+            // Number on the patient's card from the old system; null for patients added since
+            'qr_code' => $patient->qr_code,
             'case_count' => (int) $patient->case_count,
             'unpaid_case_count' => (int) $patient->unpaid_case_count,
             'total_price' => (int) $patient->total_price,
@@ -220,6 +222,7 @@ class BillingOverviewRepository
                 'id' => (int) $patient->id,
                 'name' => $patient->name,
                 'phone' => $patient->phone,
+                'qr_code' => $patient->qr_code,
                 'case_count' => 0,
                 'unpaid_case_count' => 0,
                 'total_price' => 0,
@@ -280,7 +283,9 @@ class BillingOverviewRepository
         if ($search !== '') {
             $query->where(function ($query) use ($search) {
                 $query->where('patients.name', 'like', '%'.$search.'%')
-                    ->orWhere('patients.phone', 'like', '%'.$search.'%');
+                    ->orWhere('patients.phone', 'like', '%'.$search.'%')
+                    // The number on the patient's card (old system), exact
+                    ->orWhere('patients.qr_code', $search);
             });
         }
     }

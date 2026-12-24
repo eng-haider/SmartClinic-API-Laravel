@@ -163,6 +163,7 @@ class DepartmentFilterTest extends TestCase
             $table->id();
             $table->string('name');
             $table->string('phone')->nullable();
+            $table->string('qr_code', 50)->nullable();
             $table->softDeletes();
             $table->timestamps();
         });

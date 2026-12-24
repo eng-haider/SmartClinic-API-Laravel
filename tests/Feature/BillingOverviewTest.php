@@ -159,6 +159,28 @@ class BillingOverviewTest extends TestCase
             ->assertJsonPath('summary.total_price', 450);
     }
 
+    public function test_balances_return_and_find_the_old_card_number(): void
+    {
+        $carded = $this->patient('زينب', '07701112222');
+        DB::table('patients')->where('id', $carded)->update(['qr_code' => 'f5379626']);
+        $this->caseFor($carded, 100);
+        $plain = $this->patient('مريم', '07703334444');
+        $this->caseFor($plain, 50);
+
+        $this->getJson('/api/bills/patient-balances?search=f5379626')
+            ->assertOk()->assertJsonPath('pagination.total', 1)
+            ->assertJsonPath('data.0.id', $carded)->assertJsonPath('data.0.qr_code', 'f5379626');
+        // Exact match only: part of a card number finds nobody
+        $this->getJson('/api/bills/patient-balances?search=5379')
+            ->assertOk()->assertJsonPath('pagination.total', 0);
+        $this->getJson('/api/bills/patient-balances?sort=-total_price')
+            ->assertOk()->assertJsonPath('data.1.id', $plain)->assertJsonPath('data.1.qr_code', null);
+        // The patient accounts report (the raffle reads it) passes the card number through
+        $report = app(\App\Repositories\Reports\ReportsTableRepository::class)
+            ->getPatientAccounts(['sort' => '-total_price'])['records']->items();
+        $this->assertSame(['f5379626', null], array_column($report, 'qr_code'));
+    }
+
     public function test_case_period_scopes_cases_by_creation_date_but_keeps_lifetime_payments(): void
     {
         $patient = $this->patient('Mixed periods', '0770555');
@@ -573,6 +595,7 @@ class BillingOverviewTest extends TestCase
             $table->id();
             $table->string('name');
             $table->string('phone')->nullable();
+            $table->string('qr_code', 50)->nullable();
             $table->softDeletes();
             $table->timestamps();
         });
