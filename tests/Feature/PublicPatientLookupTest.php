@@ -83,6 +83,21 @@ class PublicPatientLookupTest extends TestCase
         }
     }
 
+    public function test_the_old_systems_card_number_opens_the_patient_file(): void
+    {
+        // Codes are text: a leading zero or a letter is part of the number.
+        foreach (['722270', '012345', 'f5379626'] as $code) {
+            DB::table('patients')->where('id', 41)->update(['qr_code' => $code]);
+
+            $this->postJson(self::URL, ['code' => $code, 'phone_number' => '07711768035'])
+                ->assertOk()->assertJsonPath('patient.id', 41);
+            $this->postJson(self::URL, ['code' => $code, 'phone_number' => '07700000000'])->assertNotFound();
+        }
+
+        // Cards already printed with the new id keep working.
+        $this->postJson(self::URL, ['code' => '41', 'phone_number' => '07711768035'])->assertOk();
+    }
+
     public function test_a_wrong_or_missing_detail_finds_nothing(): void
     {
         $notFound = fn (array $body) => $this->postJson(self::URL, $body)
@@ -128,6 +143,7 @@ class PublicPatientLookupTest extends TestCase
             $table->integer('age')->nullable();
             $table->string('phone')->nullable();
             $table->string('phone2')->nullable();
+            $table->string('qr_code', 50)->nullable();
             $table->integer('sex')->nullable();
             $table->date('birth_date')->nullable();
             $table->string('address')->nullable();

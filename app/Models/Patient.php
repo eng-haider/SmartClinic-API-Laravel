@@ -39,6 +39,7 @@ class Patient extends Model
         'note',
         'from_where_come_id',
         'identifier',
+        'qr_code',
         'credit_balance',
         'credit_balance_add_at',
         'creator_id',

@@ -13,7 +13,7 @@ use Illuminate\Support\Collection;
 
 /**
  * Patient lookup for a clinic's own website, e.g. the International Specialized
- * Center's isdentalcenter.com/patient-lookup?code=<patient id>&phone=<phone>,
+ * Center's isdentalcenter.com/patient-lookup?code=<card number>&phone=<phone>,
  * which its patient card's QR opens.
  *
  * Unlike the token portal (PublicPatientController) this shows the patient's
@@ -125,30 +125,29 @@ class PublicPatientLookupController extends Controller
     }
 
     /**
-     * The code is the patient's id in this system; the phone (either of the
+     * The code is the number on the patient's card: the one from the previous
+     * system (qr_code) or, for patients without one, their id here. The phone (either of the
      * patient's numbers, written any way: 0771…, +964 771…, 964771…) proves the
      * person asking holds the card.
      */
     private function findPatient(string $code, string $phone): ?Patient
     {
-        if (!ctype_digit($code)) {
-            return null;
-        }
-
-        $patient = Patient::find((int) $code);
-        if (!$patient) {
-            return null;
-        }
-
         $given = self::phoneKey($phone);
         if ($given === null) {
             return null;
         }
 
-        foreach ([$patient->phone, $patient->phone2] as $stored) {
-            $key = self::phoneKey((string) $stored);
-            if ($key !== null && hash_equals($key, $given)) {
-                return $patient;
+        $candidates = Patient::where('qr_code', $code)->get();
+        if (ctype_digit($code) && ($byId = Patient::find((int) $code))) {
+            $candidates->push($byId);
+        }
+
+        foreach ($candidates as $patient) {
+            foreach ([$patient->phone, $patient->phone2] as $stored) {
+                $key = self::phoneKey((string) $stored);
+                if ($key !== null && hash_equals($key, $given)) {
+                    return $patient;
+                }
             }
         }
 

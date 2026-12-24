@@ -673,6 +673,7 @@ class OldDatabaseMigrationSeeder extends Seeder
                             'rx_id' => $oldPatient->rx_id ?? null,
                             'note' => $oldPatient->note ?? null,
                             'identifier' => $oldPatient->identifier ?? null,
+                            'qr_code' => trim($oldPatient->qr_code ?? '') ?: null,
                             'credit_balance' => $oldPatient->credit_balance ?? null,
                             'credit_balance_add_at' => $oldPatient->credit_balance_add_at ?? null,
                             'tooth_details' => !empty($oldPatient->tooth_parts) ? $this->convertToothParts($oldPatient->tooth_parts) : null,

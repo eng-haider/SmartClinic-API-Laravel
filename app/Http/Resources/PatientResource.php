@@ -32,6 +32,8 @@ class PatientResource extends JsonResource
             'note' => $this->note,
             'from_where_come_id' => $this->from_where_come_id,
             'identifier' => $this->identifier,
+            // Card number from the old system; null for patients added since
+            'qr_code' => $this->qr_code,
             'credit_balance' => $this->credit_balance,
             'credit_balance_add_at' => $this->credit_balance_add_at?->format('Y-m-d H:i:s'),
             'tooth_details' => $this->tooth_details,

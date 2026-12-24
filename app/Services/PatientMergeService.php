@@ -33,7 +33,7 @@ class PatientMergeService
     // Details copied from the duplicate when the kept record has none
     private const FILLED_FIELDS = [
         'age', 'birth_date', 'sex', 'address', 'systemic_conditions', 'from_where_come_id',
-        'identifier', 'rx_id', 'doctor_id', 'tooth_details', 'credit_balance_add_at',
+        'identifier', 'qr_code', 'rx_id', 'doctor_id', 'tooth_details', 'credit_balance_add_at',
     ];
 
     // Free-text fields: both records' text is kept
