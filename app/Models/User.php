@@ -42,6 +42,7 @@ class User extends Authenticatable implements JWTSubject
         'phone',
         'is_active',
         'onesignal_player_id',
+        'profit_percentage',
     ];
 
     /**
@@ -65,6 +66,7 @@ class User extends Authenticatable implements JWTSubject
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'is_active' => 'boolean',
+            'profit_percentage' => 'float',
             'created_at' => 'datetime',
             'updated_at' => 'datetime',
         ];

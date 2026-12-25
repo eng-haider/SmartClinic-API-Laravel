@@ -180,6 +180,10 @@ class ReportsTableRepository
                 'users.id',
                 'users.name',
                 'users.phone',
+                'users.profit_percentage',
+                // The doctor's percentage of the price of their own cases, paid or not.
+                // Null when the doctor has no percentage.
+                DB::raw('ROUND(COALESCE(agg.total_value, 0) * users.profit_percentage / 100) as doctor_share'),
                 DB::raw('COALESCE(agg.case_count, 0) as case_count'),
                 DB::raw('COALESCE(agg.patient_count, 0) as patient_count'),
                 DB::raw('COALESCE(agg.completed_count, 0) as completed_count'),
@@ -202,7 +206,8 @@ class ReportsTableRepository
         $totals = DB::query()->fromSub((clone $query), 'doctors_filtered')
             ->selectRaw('COUNT(*) as doctor_count, COALESCE(SUM(case_count),0) as case_count,
                 COALESCE(SUM(total_value),0) as total_value, COALESCE(SUM(paid_amount),0) as paid_amount,
-                COALESCE(SUM(own_paid_amount),0) as own_paid_amount, COALESCE(SUM(remaining_amount),0) as remaining_amount')
+                COALESCE(SUM(own_paid_amount),0) as own_paid_amount, COALESCE(SUM(remaining_amount),0) as remaining_amount,
+                SUM(doctor_share) as doctor_share')
             ->first();
 
         $sortMap = [
@@ -211,6 +216,7 @@ class ReportsTableRepository
             'paid_amount' => 'paid_amount',
             'own_paid_amount' => 'own_paid_amount',
             'remaining_amount' => 'remaining_amount',
+            'doctor_share' => 'doctor_share',
             'name' => 'users.name',
         ];
         $sort = $filters['sort'] ?? '-total_value';
@@ -230,6 +236,8 @@ class ReportsTableRepository
                 'completed_count' => (int) $row->completed_count,
                 'in_progress_count' => (int) $row->in_progress_count,
                 'total_value' => (int) $row->total_value,
+                'profit_percentage' => $row->profit_percentage === null ? null : (float) $row->profit_percentage,
+                'doctor_share' => $row->doctor_share === null ? null : (int) $row->doctor_share,
                 'paid_amount' => (int) $row->paid_amount,
                 'own_paid_amount' => (int) $row->own_paid_amount,
                 'remaining_amount' => (int) $row->remaining_amount,
@@ -248,6 +256,8 @@ class ReportsTableRepository
                 'paid_amount' => (int) $totals->paid_amount,
                 'own_paid_amount' => (int) $totals->own_paid_amount,
                 'remaining_amount' => (int) $totals->remaining_amount,
+                // Null when none of these doctors has a percentage
+                'doctor_share' => $totals->doctor_share === null ? null : (int) $totals->doctor_share,
             ],
         ];
     }
@@ -289,13 +299,15 @@ class ReportsTableRepository
             $query->where('cases.created_at', '<', CarbonImmutable::parse($filters['date_to'])->addDay()->startOfDay());
         }
 
-        $doctor = User::query()->select('id', 'name', 'phone')->findOrFail($doctorId);
+        $doctor = User::query()->select('id', 'name', 'phone', 'profit_percentage')->findOrFail($doctorId);
+        $percentage = $doctor->profit_percentage;
 
         $query->orderByDesc('cases.created_at');
         $paginator = $query->paginate($filters['per_page'] ?? 15, ['*'], 'page', $filters['page'] ?? 1);
-        $paginator->getCollection()->transform(function (CaseModel $case) use ($doctorId) {
+        $paginator->getCollection()->transform(function (CaseModel $case) use ($doctorId, $percentage) {
             $paid = (int) $case->paid_amount;
             $price = (int) ($case->price ?? 0);
+            $isOwnCase = (int) $case->doctor_id === $doctorId;
 
             return [
                 'id' => $case->id,
@@ -303,11 +315,13 @@ class ReportsTableRepository
                 'category' => $case->category?->name,
                 'tooth_num' => $case->tooth_num,
                 'price' => $price,
+                // Own cases only: taking a payment on another doctor's case earns no share
+                'doctor_share' => $isOwnCase && $percentage !== null ? (int) round($price * $percentage / 100) : null,
                 'paid_amount' => $paid,
                 'collected_amount' => (int) $case->collected_amount,
                 'remaining_amount' => max($price - $paid, 0),
                 // Set when this is another doctor's case and this doctor only took a payment on it
-                'case_doctor' => (int) $case->doctor_id !== $doctorId && $case->doctor
+                'case_doctor' => ! $isOwnCase && $case->doctor
                     ? ['id' => $case->doctor->id, 'name' => $case->doctor->name]
                     : null,
                 'status' => $case->status ? ['name_ar' => $case->status->name_ar, 'name_en' => $case->status->name_en, 'color' => $case->status->color] : null,
@@ -316,7 +330,7 @@ class ReportsTableRepository
         });
 
         return [
-            'doctor' => ['id' => $doctor->id, 'name' => $doctor->name, 'phone' => $doctor->phone],
+            'doctor' => ['id' => $doctor->id, 'name' => $doctor->name, 'phone' => $doctor->phone, 'profit_percentage' => $percentage],
             'records' => $paginator,
         ];
     }

@@ -42,6 +42,8 @@ class DoctorRequest extends FormRequest
             'password' => $isUpdating ? 'nullable|string|min:8' : 'required|string|min:8',
             'role' => 'nullable|string|in:doctor,clinic_super_doctor',
             'is_active' => 'nullable|boolean',
+            // Share of the price of the doctor's cases, in percent; null = none
+            'profit_percentage' => 'nullable|numeric|min:0|max:100',
         ];
     }
 
@@ -104,6 +106,10 @@ class DoctorRequest extends FormRequest
             'role.in' => 'Role must be either doctor or clinic_super_doctor',
             
             'is_active.boolean' => 'Active status must be true or false',
+
+            'profit_percentage.numeric' => 'Percentage must be a number',
+            'profit_percentage.min' => 'Percentage must be between 0 and 100',
+            'profit_percentage.max' => 'Percentage must be between 0 and 100',
         ];
     }
 }
