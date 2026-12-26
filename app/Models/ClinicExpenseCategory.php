@@ -8,7 +8,6 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Support\Facades\DB;
 
 class ClinicExpenseCategory extends Model
 {
@@ -106,28 +105,22 @@ class ClinicExpenseCategory extends Model
     }
 
     /**
-     * Scope to include expense totals (total, paid, unpaid).
+     * Scope to include the number of expenses. The amounts come from the accessors below.
      */
     public function scopeWithExpenseTotals($query)
     {
-        return $query->select('clinic_expense_categories.*')
-            ->withCount('expenses')
-            ->withCount(['expenses as paid_expenses_count' => function ($query) {
-                $query->where('is_paid', true);
-            }])
-            ->withCount(['expenses as unpaid_expenses_count' => function ($query) {
-                $query->where('is_paid', false);
-            }])
-            ->addSelect([
-                'total_expenses_amount' => ClinicExpense::selectRaw('COALESCE(SUM(quantity * price), 0)')
-                    ->whereColumn('clinic_expense_category_id', 'clinic_expense_categories.id'),
-                'total_paid_amount' => ClinicExpense::selectRaw('COALESCE(SUM(quantity * price), 0)')
-                    ->whereColumn('clinic_expense_category_id', 'clinic_expense_categories.id')
-                    ->where('is_paid', true),
-                'total_unpaid_amount' => ClinicExpense::selectRaw('COALESCE(SUM(quantity * price), 0)')
-                    ->whereColumn('clinic_expense_category_id', 'clinic_expense_categories.id')
-                    ->where('is_paid', false),
-            ]);
+        return $query->select('clinic_expense_categories.*')->withCount('expenses');
+    }
+
+    /** @var array{count:int, paid_count:int, unpaid_count:int, total:float, paid:float, unpaid:float}|null */
+    private ?array $paymentTotals = null;
+
+    /**
+     * Paid and unpaid totals of this category's expenses, read once per instance.
+     */
+    private function paymentTotals(): array
+    {
+        return $this->paymentTotals ??= ClinicExpense::paymentTotals($this->expenses()->getQuery());
     }
 
     /**
@@ -135,23 +128,23 @@ class ClinicExpenseCategory extends Model
      */
     public function getTotalExpensesAmountAttribute(): float
     {
-        return $this->expenses()->sum(DB::raw('quantity * price')) ?? 0.0;
+        return $this->paymentTotals()['total'];
     }
 
     /**
-     * Get the total amount of paid expenses in this category.
+     * Get the amount paid on the expenses in this category.
      */
     public function getTotalPaidAmountAttribute(): float
     {
-        return $this->expenses()->where('is_paid', true)->sum(DB::raw('quantity * price')) ?? 0.0;
+        return $this->paymentTotals()['paid'];
     }
 
     /**
-     * Get the total amount of unpaid expenses in this category.
+     * Get the amount still to pay on the expenses in this category.
      */
     public function getTotalUnpaidAmountAttribute(): float
     {
-        return $this->expenses()->where('is_paid', false)->sum(DB::raw('quantity * price')) ?? 0.0;
+        return $this->paymentTotals()['unpaid'];
     }
 
     /**
@@ -159,7 +152,7 @@ class ClinicExpenseCategory extends Model
      */
     public function getPaidExpensesCountAttribute(): int
     {
-        return $this->expenses()->where('is_paid', true)->count();
+        return $this->paymentTotals()['paid_count'];
     }
 
     /**
@@ -167,6 +160,6 @@ class ClinicExpenseCategory extends Model
      */
     public function getUnpaidExpensesCountAttribute(): int
     {
-        return $this->expenses()->where('is_paid', false)->count();
+        return $this->paymentTotals()['unpaid_count'];
     }
 }

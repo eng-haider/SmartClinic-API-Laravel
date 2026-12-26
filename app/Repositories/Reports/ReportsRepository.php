@@ -638,20 +638,15 @@ class ReportsRepository
         
         $this->applyDateFilter($query, $dateFrom, $dateTo, 'date');
         
-        $total = (clone $query)->count();
-        $paid = (clone $query)->where('is_paid', true)->count();
-        $unpaid = (clone $query)->where('is_paid', false)->count();
-        $totalAmount = (clone $query)->selectRaw('SUM(COALESCE(quantity, 1) * price) as total')->value('total') ?? 0;
-        $paidAmount = (clone $query)->where('is_paid', true)->selectRaw('SUM(COALESCE(quantity, 1) * price) as total')->value('total') ?? 0;
-        $unpaidAmount = (clone $query)->where('is_paid', false)->selectRaw('SUM(COALESCE(quantity, 1) * price) as total')->value('total') ?? 0;
-        
+        $totals = ClinicExpense::paymentTotals($query);
+
         return [
-            'total_expenses' => $total,
-            'paid_expenses' => $paid,
-            'unpaid_expenses' => $unpaid,
-            'total_amount' => round((float) $totalAmount, 2),
-            'paid_amount' => round((float) $paidAmount, 2),
-            'unpaid_amount' => round((float) $unpaidAmount, 2),
+            'total_expenses' => $totals['count'],
+            'paid_expenses' => $totals['paid_count'],
+            'unpaid_expenses' => $totals['unpaid_count'],
+            'total_amount' => round($totals['total'], 2),
+            'paid_amount' => round($totals['paid'], 2),
+            'unpaid_amount' => round($totals['unpaid'], 2),
         ];
     }
 

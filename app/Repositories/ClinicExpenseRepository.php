@@ -28,7 +28,12 @@ class ClinicExpenseRepository
             ->allowedFilters([
                 'name',
                 'clinic_expense_category_id',
-                'is_paid',
+                AllowedFilter::callback('is_paid', function ($query, $value) {
+                    $paid = filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+                    if ($paid !== null && $value !== '') {
+                        $paid ? $query->paid() : $query->unpaid();
+                    }
+                }),
                 'doctor_id',
                 AllowedFilter::scope('date_from', 'dateFrom'),
                 AllowedFilter::scope('date_to', 'dateTo'),
@@ -81,8 +86,8 @@ class ClinicExpenseRepository
     public function create(array $data): ClinicExpense
     {
         $shouldBePaid = (bool) ($data['is_paid'] ?? false);
-        // Let the Bill drive is_paid — never write it directly on create.
-        unset($data['is_paid']);
+        // Unpaid until a Bill covers it (the column itself defaults to true).
+        $data['is_paid'] = false;
 
         return DB::transaction(function () use ($data, $shouldBePaid) {
             $expense = $this->query()->create($data);
@@ -107,13 +112,18 @@ class ClinicExpenseRepository
             $paidIntent = array_key_exists('is_paid', $data) ? (bool) $data['is_paid'] : null;
             unset($data['is_paid']); // Bills are the source of truth.
 
+            $wasPaid = $this->query()->whereKey($id)->paid()->exists();
+
             $expense->update($data);
 
-            if ($paidIntent === true && !$expense->is_paid) {
+            if ($paidIntent === true) {
                 $this->createCoveringBill($expense);
-            } elseif ($paidIntent === false && $expense->is_paid) {
-                $expense->bills()->delete();
+            } elseif ($paidIntent === false && $wasPaid) {
+                $expense->bills()->get()->each->delete();
             }
+
+            // The price or quantity may have changed too
+            $expense->syncIsPaid();
 
             return $expense->fresh(['category', 'doctor', 'creator', 'updator']);
         });
@@ -189,7 +199,7 @@ class ClinicExpenseRepository
         $expenses = $this->query()
             ->whereBetween('date', [$startDate, $endDate])
             ->when($doctorId !== null, fn ($q) => $q->where('doctor_id', $doctorId))
-            ->where('is_paid', false)
+            ->unpaid()
             ->when($categoryId, fn($q) => $q->where('clinic_expense_category_id', $categoryId))
             ->get();
 
@@ -244,7 +254,7 @@ class ClinicExpenseRepository
     public function getUnpaid(?int $doctorId = null): \Illuminate\Database\Eloquent\Collection
     {
         return $this->query()
-            ->where('is_paid', false)
+            ->unpaid()
             ->when($doctorId !== null, fn ($q) => $q->where('doctor_id', $doctorId))
             ->with(['category', 'doctor'])
             ->orderByDesc('date')
@@ -285,8 +295,9 @@ class ClinicExpenseRepository
     {
         $expense = $this->query()->findOrFail($id);
 
-        // Delete all linked bill instalments; Bill::deleted() will call syncIsPaid()
-        $expense->bills()->delete();
+        // One by one: a bulk delete fires no Bill::deleted(), which syncs is_paid
+        $expense->bills()->get()->each->delete();
+        $expense->syncIsPaid();
 
         return $expense->fresh();
     }
@@ -302,16 +313,13 @@ class ClinicExpenseRepository
             $query->whereBetween('date', [$startDate, $endDate]);
         }
         
-        $totalExpenses = (clone $query)->sum(DB::raw('price * COALESCE(quantity, 1)'));
-        $paidExpenses = (clone $query)->where('is_paid', true)->sum(DB::raw('price * COALESCE(quantity, 1)'));
-        $unpaidExpenses = (clone $query)->where('is_paid', false)->sum(DB::raw('price * COALESCE(quantity, 1)'));
-        $totalCount = (clone $query)->count();
-        
+        $totals = ClinicExpense::paymentTotals($query);
+
         return [
-            'total_expenses' => $totalExpenses,
-            'paid_expenses' => $paidExpenses,
-            'unpaid_expenses' => $unpaidExpenses,
-            'total_count' => $totalCount,
+            'total_expenses' => $totals['total'],
+            'paid_expenses' => $totals['paid'],
+            'unpaid_expenses' => $totals['unpaid'],
+            'total_count' => $totals['count'],
         ];
     }
 
@@ -355,23 +363,15 @@ class ClinicExpenseRepository
     {
         $query = $this->queryBuilder()->when($doctorId !== null, fn ($q) => $q->where('doctor_id', $doctorId));
         
-        // Clone the query to get different aggregations
-        $baseQuery = clone $query;
-        
-        $totalExpensesAmount = (clone $baseQuery)->sum(DB::raw('price * COALESCE(quantity, 1)'));
-        $totalPaidAmount = (clone $baseQuery)->where('is_paid', true)->sum(DB::raw('price * COALESCE(quantity, 1)'));
-        $totalUnpaidAmount = (clone $baseQuery)->where('is_paid', false)->sum(DB::raw('price * COALESCE(quantity, 1)'));
-        $expensesCount = (clone $baseQuery)->count();
-        $paidExpensesCount = (clone $baseQuery)->where('is_paid', true)->count();
-        $unpaidExpensesCount = (clone $baseQuery)->where('is_paid', false)->count();
-        
+        $totals = ClinicExpense::paymentTotals($query);
+
         return [
-            'expenses_count' => $expensesCount,
-            'paid_expenses_count' => $paidExpensesCount,
-            'unpaid_expenses_count' => $unpaidExpensesCount,
-            'total_expenses_amount' => (float) ($totalExpensesAmount ?? 0),
-            'total_paid_amount' => (float) ($totalPaidAmount ?? 0),
-            'total_unpaid_amount' => (float) ($totalUnpaidAmount ?? 0),
+            'expenses_count' => $totals['count'],
+            'paid_expenses_count' => $totals['paid_count'],
+            'unpaid_expenses_count' => $totals['unpaid_count'],
+            'total_expenses_amount' => $totals['total'],
+            'total_paid_amount' => $totals['paid'],
+            'total_unpaid_amount' => $totals['unpaid'],
         ];
     }
 }

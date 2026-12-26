@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Http\Helpers\OwnDataOnly;
 use Illuminate\Foundation\Http\FormRequest;
 
 class ClinicExpenseRequest extends FormRequest
@@ -15,23 +16,13 @@ class ClinicExpenseRequest extends FormRequest
     }
 
     /**
-     * Prepare the data for validation.
-     * Force doctor_id from authenticated user only.
+     * Expenses belong to the clinic, not to a doctor. The exception: while the clinic
+     * shows each doctor only their own data, a doctor's new expense is kept under
+     * their name, or they could not see it. A doctor_id sent by the client is ignored.
      */
     protected function prepareForValidation(): void
     {
-        $user = auth()->user();
-        
-        // Remove clinic_id and doctor_id from request if sent (security measure)
-        $this->request->remove('clinic_id');
-        $this->request->remove('doctor_id');
-        
-        // Force doctor_id from authenticated user only
-        if ($user) {
-            $this->merge([
-                'doctor_id' => $user->id,
-            ]);
-        }
+        $this->merge(['doctor_id' => OwnDataOnly::doctorId($this->user())]);
     }
 
     /**
@@ -56,6 +47,8 @@ class ClinicExpenseRequest extends FormRequest
             $rules['name'] = 'sometimes|required|string|max:255';
             $rules['date'] = 'sometimes|required|date';
             $rules['price'] = 'sometimes|required|numeric|min:0';
+            // Editing never changes whose expense it is
+            unset($rules['doctor_id']);
         }
 
         return $rules;
