@@ -316,7 +316,7 @@ class SettingDefinitionsSeeder extends Seeder
             [
                 'setting_key' => 'enable_patient_raffle',
                 'setting_type' => 'boolean',
-                'default_value' => '0',
+                'default_value' => '1',
                 'description' => 'Patient raffle page: a winner drawn at random among patients whose total bills reach an amount. Off hides the page.',
                 'category' => 'display',
                 'display_order' => 13,

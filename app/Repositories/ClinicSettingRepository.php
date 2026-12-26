@@ -55,7 +55,7 @@ class ClinicSettingRepository extends BaseRepository
 
     /**
      * When on, the menu has the patient raffle page (a winner drawn among patients
-     * whose total bills reach an amount). Off (and missing) hides it. The page reads
+     * whose total bills reach an amount). On by default; off hides it. The page reads
      * the patient accounts report, which keeps its own view-reports check.
      */
     public const ENABLE_PATIENT_RAFFLE_KEY = 'enable_patient_raffle';
